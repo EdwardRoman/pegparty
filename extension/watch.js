@@ -1,0 +1,371 @@
+(() => {
+  if (globalThis.pegWatchStarted) return;
+  const isFrame = window !== window.top;
+  const initialUrl = new URL(location.href);
+  if (isFrame ? !PEG_CONFIG.frameOrigins.includes(initialUrl.origin) : !PEG_CONFIG.origins.includes(initialUrl.origin)) return;
+  const ancestors = location.ancestorOrigins;
+  if (isFrame && ancestors?.length && !PEG_CONFIG.origins.includes(ancestors[ancestors.length - 1])) return;
+  globalThis.pegWatchStarted = true;
+
+  let pageUrl, phase = "idle", detail = "", invite = "", clientId;
+  let frameFound = false, framePlayer = false, open = true, lastUrl;
+  let host, shadow, layoutObserver, monitoredVideo, queued = false;
+  let members = [], history = [];
+
+  const request = (message, url = pageUrl) =>
+    chrome.runtime.sendMessage({ pegRequest: true, url, ...message }).catch(() => ({ error: "Extension connection lost. Reload this tab." }));
+  const media = new PegMedia(message => { void request(message); }, () => {
+    render();
+    if (isFrame && !!media.sample() !== framePlayer) {
+      framePlayer = !!media.sample();
+      void attachFrame();
+    }
+  });
+
+  function clearParty() {
+    media.disconnect(true);
+    phase = "idle";
+    detail = "";
+    invite = "";
+    clientId = undefined;
+    members = [];
+    history = [];
+    if (shadow) {
+      fillLog();
+      drawMembers();
+      node("message").value = "";
+      setFeedback("");
+    }
+    render();
+  }
+
+  function receive(event) {
+    if (event.type === "status") {
+      if (event.phase === "idle") return clearParty();
+      phase = event.phase;
+      detail = event.detail || "";
+      if (phase !== "online") media.disconnect(phase === "error");
+      if (phase === "error") invite = "";
+    } else if (event.type === "welcome") {
+      phase = "online";
+      detail = "";
+      invite = event.invite;
+      clientId = event.clientId;
+      members = event.members;
+      history = event.history;
+      media.receive(event, clientId);
+      fillLog();
+      drawMembers();
+    } else if (event.type === "state" || event.type === "snapshot") {
+      if (phase === "online") media.receive(event, clientId);
+    } else if (event.type === "entry") {
+      if (history.at(-1)?.id >= event.entry.id) return;
+      history = [...history.slice(-59), event.entry];
+      addEntry(event.entry);
+    } else if (event.type === "members") {
+      members = event.members;
+      drawMembers();
+    } else if (event.type === "frame") {
+      frameFound = event.found;
+      framePlayer = event.hasPlayer;
+    }
+    render();
+  }
+
+  function parentPlayer() {
+    if (isFrame) return media.video?.parentElement;
+    return document.querySelector("#kino-frame, #watch-player, #fixture-player") || media.video;
+  }
+
+  function scanPlayer() {
+    let video = null;
+    if (isFrame) {
+      const videos = [...document.querySelectorAll("video")];
+      video = videos.find(v => v.getClientRects().length && !v.hidden) || null;
+    } else if (location.origin === "https://sweetfox.st") {
+      video = document.querySelector("video#watch-video");
+    } else {
+      video = document.querySelector("video[data-peg-fixture]");
+    }
+    if (video !== media.video) media.bind(video);
+    const player = parentPlayer();
+    if (monitoredVideo !== player && layoutObserver) {
+      layoutObserver.disconnect();
+      if (player) layoutObserver.observe(player);
+      monitoredVideo = player;
+    }
+  }
+
+  async function attachFrame() {
+    const response = await request({ kind: "frameAttach", sample: media.sample() });
+    if (!response?.attached) {
+      if (pageUrl) clearParty();
+      pageUrl = null;
+      return;
+    }
+    if (pageUrl !== response.pageUrl) {
+      clearParty();
+      pageUrl = response.pageUrl;
+    }
+    if (response.welcome && (phase !== "online" || !media.state)) receive(response.welcome);
+    else if (response.status && response.status.phase !== phase) receive(response.status);
+    else if (!response.status && phase !== "idle") clearParty();
+  }
+
+  async function changeRoute() {
+    const url = new URL(location.href);
+    const room = Peg.readInvite(url);
+    if (room) historyReplace(url);
+    if (lastUrl === url.href && !room) return;
+    lastUrl = url.href;
+    const previous = pageUrl;
+    pageUrl = Peg.supported(url) ? url.href : null;
+    if (previous !== pageUrl || room) {
+      clearParty();
+      open = true;
+      frameFound = framePlayer = false;
+      if (previous && previous !== pageUrl) void request({ kind: "leave" }, previous);
+    }
+    if (!pageUrl) return;
+    if (room) {
+      phase = "connecting";
+      render();
+      const result = await request({ kind: "join", room });
+      if (pageUrl === url.href && result?.error) receive({ type: "status", phase: "error", detail: result.error });
+    }
+    const result = await request({ kind: "attach" }, url.href);
+    if (pageUrl !== url.href) return;
+    if (!room) {
+      if (result?.welcome) receive(result.welcome);
+      else if (result?.status) receive(result.status);
+    }
+    if (result?.frame) receive({ type: "frame", ...result.frame });
+  }
+
+  function historyReplace(url) {
+    // The invite lives after the site's hash route. Restore the route before SweetFox reads it.
+    window.history.replaceState(window.history.state, "", url.href);
+  }
+
+  const node = id => shadow?.getElementById(id);
+  function addEntry(entry) {
+    if (!shadow) return;
+    const log = node("log");
+    const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+    node("empty")?.remove();
+    const item = document.createElement("div");
+    item.className = entry.kind;
+    if (entry.kind === "chat") {
+      const label = document.createElement("strong");
+      label.textContent = entry.name;
+      item.append(label);
+    }
+    const body = document.createElement("span");
+    body.textContent = entry.text;
+    item.append(body);
+    log.append(item);
+    while (log.children.length > 60) log.firstElementChild.remove();
+    if (stick) log.scrollTop = log.scrollHeight;
+  }
+
+  function fillLog() {
+    if (!shadow) return;
+    node("log").replaceChildren();
+    for (const item of history) addEntry(item);
+    if (!history.length) {
+      const empty = document.createElement("span");
+      empty.id = "empty";
+      empty.className = "note";
+      empty.textContent = "Say hello to your party.";
+      node("log").append(empty);
+    }
+    node("log").scrollTop = node("log").scrollHeight;
+  }
+
+  function drawMembers() {
+    if (!shadow) return;
+    node("count").textContent = (members.length === 1 ? "1 member" : members.length + " members");
+    const list = members.map(member => {
+      const element = document.createElement("span");
+      element.className = "member";
+      element.textContent = member.name + (member.id === clientId ? " (you)" : "");
+      return element;
+    });
+    node("members").replaceChildren(...list);
+  }
+
+  function ensurePanel() {
+    if (host) return;
+    host = document.createElement("div");
+    host.id = "pegparty-root";
+    shadow = host.attachShadow({ mode: "open" });
+    const styles = new CSSStyleSheet();
+    styles.replaceSync(PEG_PANEL_STYLE);
+    shadow.adoptedStyleSheets = [styles];
+    const template = document.createElement("template");
+    template.innerHTML = `
+      <div class="shell" id="shell">
+        <button class="launch" id="launch" aria-controls="panel" aria-expanded="false"><span aria-hidden="true">▶</span>Open PegParty chat</button>
+        <button class="start" id="start">Click to start playback</button>
+        <section class="panel" id="panel" aria-label="PegParty chat">
+          <header><span class="mark" aria-hidden="true">▶</span><div class="heading"><strong>PegParty</strong>
+            <div class="status" id="status" role="status"><span class="dot"></span><span id="phase"></span></div></div>
+            <button class="close" id="close" aria-label="Close chat">×</button></header>
+          <details class="members"><summary id="count">0 members</summary><div class="member-list" id="members"></div></details>
+          <div class="log" id="log" role="log" aria-label="Party messages"></div>
+          <form class="compose" id="compose"><input id="message" aria-label="Message" autocomplete="off" maxlength="500" placeholder="Message your party"><button class="send" id="send">Send</button></form>
+          <p id="feedback" class="feedback" role="status" hidden></p>
+          <div class="controls"><button id="copy">Copy invite</button><button id="sync">Resync</button><button class="leave" id="leave">Leave</button></div>
+        </section>
+      </div>`;
+    shadow.append(template.content.cloneNode(true));
+    for (const type of ["keydown", "keyup", "pointerdown", "click", "dblclick"]) {
+      shadow.addEventListener(type, event => event.stopPropagation());
+    }
+    node("launch").onclick = () => { open = true; render(); node("close").focus(); };
+    node("close").onclick = () => { open = false; render(); node("launch").focus(); };
+    node("start").onclick = () => media.apply(true, true);
+    node("sync").onclick = () => { void request({ kind: "sync" }); };
+    node("leave").onclick = () => { clearParty(); void request({ kind: "leave" }); };
+    node("copy").onclick = async () => {
+      if (!invite) return;
+      try {
+        await navigator.clipboard.writeText(invite);
+        setFeedback("Invite copied.");
+      } catch {
+        setFeedback("Use Copy invite link in the extension popup.");
+      }
+    };
+    node("compose").onsubmit = async event => {
+      event.preventDefault();
+      const field = node("message");
+      const text = field.value.trim();
+      if (!text) return;
+      const result = await request({ kind: "chat", text });
+      if (result?.ok && field.value.trim() === text) field.value = "";
+      if (result?.error) setFeedback(result.error);
+    };
+    fillLog();
+    drawMembers();
+  }
+
+  function setFeedback(text) {
+    node("feedback").textContent = text;
+    node("feedback").hidden = !text;
+  }
+
+  function playerMessage() {
+    if (isFrame) return media.sample() ? "" : "Waiting for the video to load.";
+    if (media.video || framePlayer) return "";
+    if (frameFound || document.querySelector("#kino-player[src^=\"https://player.vidqueen.st/embed/\"]")) return "Waiting for VidQueen to load the video.";
+    if (location.origin === "https://sweetfox.st") return "Select Direct / VidQueen to synchronize playback.";
+    return "Waiting for the video to load.";
+  }
+
+  function render() {
+    if (!document.body) return;
+    const fullscreen = document.fullscreenElement;
+    const active = phase !== "idle" && !!pageUrl;
+    const showPanel = active && (!isFrame || !!fullscreen);
+    const showStart = active && media.blocked;
+    if ((!showPanel && !showStart) || fullscreen instanceof HTMLVideoElement ||
+        fullscreen instanceof HTMLIFrameElement) {
+      host?.remove();
+      return;
+    }
+    ensurePanel();
+    const parent = fullscreen || document.body;
+    if (host.parentElement !== parent) parent.append(host);
+    const rect = parentPlayer()?.getBoundingClientRect();
+    const top = fullscreen || isFrame || innerHeight < 470 ? 12 : Math.max(12, Math.min(155, rect?.top ?? 72));
+    node("shell").style.setProperty("--peg-top", top + "px");
+    node("panel").hidden = !showPanel || !open;
+    node("launch").hidden = !showPanel || open;
+    node("launch").setAttribute("aria-expanded", String(open));
+    node("start").hidden = !showStart;
+    node("status").dataset.online = String(phase === "online");
+    node("status").dataset.error = String(phase === "error");
+    node("phase").textContent = ({
+      connecting: "Connecting…", online: "Connected", reconnecting: "Reconnecting…", error: "Connection error",
+    })[phase];
+    node("copy").disabled = !invite;
+    node("send").disabled = node("sync").disabled = phase !== "online";
+    const message = detail || (phase === "online" ? playerMessage() : "");
+    if (message) setFeedback(message);
+    else if (["Waiting for VidQueen to load the video.", "Waiting for the video to load.", "Select Direct / VidQueen to synchronize playback."].includes(node("feedback").textContent)) {
+      setFeedback("");
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((data, sender, respond) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (data.pegSample && isFrame) {
+      respond(media.sample());
+      return;
+    }
+    if (data.pegEvent && (isFrame ? Peg.matchFrame(new URL(data.url), new URL(location.href)) : data.url === pageUrl)) {
+      if (isFrame && pageUrl !== data.url) {
+        clearParty();
+        pageUrl = data.url;
+      }
+      receive(data.pegEvent);
+      return;
+    }
+    if (!data.pegPopup || isFrame) return;
+    const handle = async () => {
+      if (data.pegPopup === "status") return { phase, supported: !!pageUrl, detail: detail || (phase === "online" ? playerMessage() : ""), invite, hasPlayer: !!media.video || frameFound || !!document.querySelector("#kino-player[src^=\"https://player.vidqueen.st/embed/\"]") };
+      if (!pageUrl) return { error: "Open a SweetFox watch page first." };
+      if (data.pegPopup === "create") {
+        phase = "connecting";
+        open = true;
+        render();
+        const result = await request({ kind: "create", initialState: media.sample() || { playing: false, position: 0 } });
+        if (result?.error) receive({ type: "status", phase: "error", detail: result.error });
+        return result;
+      }
+      if (data.pegPopup === "chat") { open = true; render(); return { ok: true }; }
+      if (data.pegPopup === "leave") clearParty();
+      return request({ kind: data.pegPopup, name: data.name });
+    };
+    handle().then(respond, () => respond({ error: "PegParty action failed." }));
+    return true;
+  });
+
+  function queueScan() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      if (!isFrame) void changeRoute();
+      scanPlayer();
+      render();
+    });
+  }
+
+  if (!isFrame) {
+    void changeRoute();
+    window.addEventListener("hashchange", () => { void changeRoute(); }, true);
+    window.addEventListener("popstate", () => { void changeRoute(); }, true);
+    setInterval(async () => {
+      const url = pageUrl;
+      if (!url || phase !== "online") return;
+      const result = await request({ kind: "attach", quiet: true });
+      if (pageUrl !== url || phase === "idle") return;
+      if (result?.status?.phase === "reconnecting") receive(result.status);
+    }, 18_000);
+  } else {
+    void attachFrame();
+    setInterval(() => { void attachFrame(); }, 2600);
+  }
+  layoutObserver = new ResizeObserver(render);
+  document.addEventListener("fullscreenchange", render);
+  window.addEventListener("resize", render);
+  window.addEventListener("scroll", render, { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    queueScan();
+    if (phase === "online") void request({ kind: "sync" });
+  });
+  new MutationObserver(queueScan).observe(document, { childList: true, subtree: true });
+  queueScan();
+})();

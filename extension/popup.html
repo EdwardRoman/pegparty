@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PegParty</title>
+<link rel="stylesheet" href="popup.css">
+<body>
+<header>
+  <span class="mark" aria-hidden="true">▶</span>
+  <div><h1>PegParty</h1><p>Watch SweetFox together</p></div>
+</header>
+<main>
+  <div class="status"><span id="dot" aria-hidden="true"></span><span id="status" role="status">Checking this tab…</span></div>
+  <label for="name">Display name</label>
+  <form id="name-form"><input id="name" maxlength="32" placeholder="Choose a name" autocomplete="off"><button type="submit">Save</button></form>
+  <p class="hint" id="hint"></p>
+  <button class="primary" id="create" hidden>Create Party</button>
+  <section id="active" hidden aria-label="Party controls">
+    <button class="primary" id="copy">Copy invite link</button>
+    <div class="row"><button id="chat">Open chat</button><button id="sync">Resync</button><button id="leave">Leave</button></div>
+    <input id="invite" aria-label="Invite link" readonly hidden>
+  </section>
+  <p class="feedback" id="feedback" role="status"></p>
+</main>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

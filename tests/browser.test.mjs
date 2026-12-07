@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { chromium } from "playwright-core";
+import { startRelay } from "../relay/server.mjs";
+import { startFixture } from "../fixture/server.mjs";
+import { chromeHarness } from "./harness.mjs";
+
+const executablePath = process.env.CHROMIUM_BIN || "/usr/bin/chromium";
+const wait = (page, callback, arg) => page.waitForFunction(callback, arg, { timeout: 10_000 });
+const until = async (fn, message = "Condition timed out") => {
+  const end = Date.now() + 10_000;
+  while (Date.now() < end) {
+    if (await fn()) return;
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  assert.fail(message);
+};
+const shadow = page => page.locator("#pegparty-root");
+const pane = page => shadow(page).getByRole("region", { name: "PegParty chat" });
+const video = scope => scope.locator("video[data-peg-fixture]");
+const playing = (scope, expected) => until(() => video(scope).evaluate((v, value) => v.paused === !value, expected), "Playback state did not synchronize");
+const position = (scope, expected) => until(() => video(scope).evaluate((v, value) => Math.abs(v.currentTime - value) < 1.8, expected), "Video position did not synchronize");
+const connected = page => pane(page).getByText("Connected", { exact: true }).waitFor();
+const activity = page => shadow(page).locator(".activity");
+
+async function post(page, text) {
+  await pane(page).getByRole("textbox", { name: "Message" }).fill(text);
+  await pane(page).getByRole("button", { name: "Send", exact: true }).click();
+}
+
+test("two independent Chromium profiles synchronize native media, chat, reconnect and fullscreen", { timeout: 125_000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "pegparty-test-"));
+  const contexts = [];
+  const frameServer = await startFixture({ port: 0 });
+  const frameOrigin = "http://localhost:" + frameServer.address().port;
+  const site = await startFixture({ port: 0, frameOrigin });
+  const origin = "http://127.0.0.1:" + site.address().port;
+  const { server, wss } = startRelay({ port: 0, fixtureOrigin: origin });
+  t.after(async () => {
+    await Promise.allSettled(contexts.map(context => context.close()));
+    for (const client of wss.clients) client.terminate();
+    wss.close();
+    await Promise.all([server, site, frameServer].map(s => new Promise(resolve => {
+      s.close(resolve);
+      s.closeAllConnections();
+    })));
+    await rm(root, { recursive: true, force: true });
+  });
+  if (!server.listening) await once(server, "listening");
+  const extension = join(root, "unpacked");
+  execFileSync(process.execPath, ["scripts/build.mjs", "--fixture", origin, "--fixture-frame", frameOrigin,
+    "--relay", "ws://127.0.0.1:" + server.address().port + "/party", "--out", extension]);
+  const errors = [];
+
+  async function profile(name, strictAutoplay) {
+    const context = await chromium.launchPersistentContext(join(root, name), {
+      executablePath,
+      headless: !process.env.PEGPARTY_HEADED,
+      viewport: { width: 1400, height: 900 },
+      args: [
+        "--no-sandbox", "--disable-dev-shm-usage", "--no-proxy-server",
+        "--autoplay-policy=" + (strictAutoplay ? "document-user-activation-required" : "no-user-gesture-required"),
+      ],
+    });
+    contexts.push(context);
+    context.setDefaultTimeout(10_000);
+    context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
+    const page = context.pages()[0];
+    const harness = await chromeHarness(context, page, extension, origin, name);
+    return { context, harness, page };
+  }
+
+  const alice = await profile("Alice", false);
+  const bob = await profile("Bob", true);
+  const a = alice.page;
+  const b = bob.page;
+
+  async function create(url) {
+    await a.goto(url);
+    const framed = url.includes("mode=frame");
+    const scope = framed ? a.frameLocator("iframe") : a;
+    await until(() => video(scope).evaluate(v => v.readyState >= 2), "Fixture video did not load");
+
+    await scope.getByRole("button", { name: "Play / pause" }).click();
+    const popup = await alice.harness.popup();
+    if (framed) await until(async () => await popup.locator("#hint").innerText() === "", "Player frame did not attach");
+    await popup.getByRole("button", { name: "Create Party" }).click();
+    await popup.getByText("Connected", { exact: true }).waitFor();
+    await connected(a);
+    await alice.context.grantPermissions(["clipboard-read"], { origin });
+    await popup.getByRole("button", { name: "Copy invite link" }).click();
+    await popup.locator("#feedback").filter({hasText:/copied|Ctrl\+C/}).waitFor({timeout:5000});
+    const manual = popup.getByRole("textbox", { name: "Invite link" });
+    const link = await manual.isVisible() ? await manual.inputValue() : await popup.evaluate(() => navigator.clipboard.readText());
+    assert.match(link, /&pegparty=[a-z0-9_-]{32}$/i);
+    await popup.close();
+    return link;
+  }
+
+  const invite = await create(origin + "/watch");
+  await b.goto(invite);
+  await connected(b);
+  assert.equal(b.url(), origin + "/watch");
+  await b.getByRole("button", { name: "Click to start playback" }).waitFor();
+  await playing(b, false);
+  await b.getByRole("button", { name: "Click to start playback" }).click();
+  await playing(b, true);
+  await pane(a).getByText("2 members").click();
+  await pane(a).getByText("Alice (you)", { exact: true }).waitFor();
+  await pane(a).getByText("Bob", { exact: true }).waitFor();
+
+  await b.getByRole("button", { name: "Play / pause" }).click();
+  await playing(a, false);
+  await pane(a).getByText("Bob paused playback.", { exact: true }).waitFor();
+  await a.getByRole("slider", { name: "Seek" }).press("End");
+  await position(b, 85);
+  await b.getByRole("slider", { name: "Seek" }).press("Home");
+  await position(a, 0);
+  await pane(a).getByText("Bob seeked to 0:00.", { exact: true }).waitFor();
+  await a.getByRole("button", { name: "Play / pause" }).click();
+  await playing(b, true);
+  await post(a, "Hi from Alice");
+  await pane(b).getByText("Hi from Alice", { exact: true }).waitFor();
+  await post(b, "<b>Hi from Bob</b>");
+  await pane(a).getByText("<b>Hi from Bob</b>", { exact: true }).waitFor();
+  assert.equal(await activity(a).filter({ hasText: "paused playback." }).count(), 1);
+  assert.equal(await activity(a).filter({ hasText: "seeked to" }).count(), 2);
+
+  await b.getByRole("button", { name: "Close chat" }).click();
+  await b.getByRole("button", { name: "Open PegParty chat" }).click();
+  await b.getByRole("button", { name: "Player fullscreen", exact: true }).click();
+  await wait(b, () => document.fullscreenElement?.id === "fixture-player");
+  await pane(b).getByText("Connected", { exact: true }).waitFor();
+  await post(b, "Chat in fullscreen");
+  await pane(a).getByText("Chat in fullscreen", { exact: true }).waitFor();
+  await b.evaluate(() => document.exitFullscreen());
+  await b.getByRole("button", { name: "Video-only fullscreen" }).click();
+  await wait(b, () => document.fullscreenElement?.tagName === "VIDEO" && !document.querySelector("#pegparty-root"));
+  await b.evaluate(() => document.exitFullscreen());
+  await connected(b);
+
+  let disconnected = false;
+  const upgrades = (req, socket) => {
+    if (disconnected && req.url === "/party") socket.destroy();
+  };
+  server.prependListener("upgrade", upgrades);
+  disconnected = true;
+  // Interrupt only the guest, so the host can change the authoritative state.
+  [...wss.clients].at(-1).terminate();
+  await pane(b).getByText("Reconnecting…", { exact: true }).waitFor();
+  const seek = a.getByRole("slider", { name: "Seek" });
+  const seekBox = await seek.boundingBox();
+  await seek.click({ position: { x: seekBox.width / 2, y: seekBox.height / 2 } });
+  const seekTime = Number(await seek.inputValue());
+  assert.ok(seekTime > 30 && seekTime < 55);
+  await activity(a).filter({ hasText: "Alice seeked to 0:" + seekTime }).waitFor();
+  disconnected = false;
+  await connected(a);
+  await connected(b);
+  server.removeListener("upgrade", upgrades);
+
+  await b.reload();
+  await connected(b);
+  await pane(b).getByText("Chat in fullscreen", { exact: true }).waitFor();
+  const timeA = await video(a).evaluate(v => v.currentTime);
+  await position(b, timeA);
+  if (await b.getByRole("button", { name: "Click to start playback" }).isVisible()) {
+    await b.getByRole("button", { name: "Click to start playback" }).click();
+  }
+  await playing(b, true);
+  await a.getByRole("button", { name: "Play / pause" }).click();
+  await playing(b, false);
+
+  await b.getByRole("button", { name: "Replace video" }).click();
+  const pausedAt = await video(a).evaluate(v => v.currentTime);
+  assert.ok(pausedAt > 30);
+  await position(b, pausedAt);
+  await b.getByRole("button", { name: "Resync" }).click();
+  await position(b, pausedAt);
+  await b.getByRole("button", { name: "Leave", exact: true }).click();
+  await pane(a).getByText("1 member", { exact: true }).waitFor();
+  await pane(b).waitFor({ state: "hidden" });
+  await a.getByRole("button", { name: "Leave", exact: true }).click();
+
+  const frameInvite = await create(origin + "/watch?mode=frame");
+  await b.goto(frameInvite);
+  await connected(b);
+  const bf = b.frameLocator("iframe");
+  const af = a.frameLocator("iframe");
+  await bf.getByRole("button", { name: "Click to start playback" }).waitFor();
+  await bf.getByRole("button", { name: "Click to start playback" }).click();
+  await playing(bf, true);
+  await bf.getByRole("button", { name: "Play / pause" }).click();
+  await playing(af, false);
+  await af.getByRole("slider", { name: "Seek" }).press("End");
+  await position(bf, 85);
+  await bf.getByRole("button", { name: "Player fullscreen", exact: true }).click();
+  await pane(bf).getByText("Connected", { exact: true }).waitFor();
+  await post(bf, "Chat inside the player frame");
+  await pane(a).getByText("Chat inside the player frame", { exact: true }).waitFor();
+  await bf.getByRole("button", { name: "Leave", exact: true }).click();
+  assert.deepEqual(errors, []);
+});
