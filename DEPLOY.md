@@ -79,3 +79,25 @@ For PegParty 0.1.1, install the new extension folder on both computers. Rapid se
 | Chat connects but video stays on **Fetching Media** | Check whether Direct / VidQueen plays normally on each computer. See the SweetFox diagnostic steps in `README.md` if it plays but sync fails. |
 
 Render Free idle behavior is documented below. SweetFox’s frame and episode navigation were inspected in the original build. Live playback sync still needs a two-person test on a title that plays in your browsers. [Render Free service limits](https://render.com/docs/free)
+
+## Publish GitHub releases automatically
+
+Commit `.github/workflows/release.yml` to your repository once and enable GitHub Actions. The workflow runs when a `v*` tag is pushed. It checks the versions, runs the sync and relay tests, builds the extension for `wss://pegparty.onrender.com/party`, and creates the GitHub release with its installable ZIP under **Assets**. The workflow uses GitHub’s built-in token.
+
+For example, after committing the workflow, an unused next version could be `0.1.2`. From the repository root, run:
+
+```sh
+npm version 0.1.2 --no-git-tag-version
+```
+
+Set `"version": "0.1.2"` in `extension/manifest.json`. Include any other files intended for the release in the commit. Then run:
+
+```sh
+git add package.json package-lock.json extension/manifest.json
+git commit -m "Release PegParty v0.1.2"
+git push origin main
+git tag -a v0.1.2 -m "PegParty v0.1.2"
+git push origin v0.1.2
+```
+
+Watch the run under **Actions → Release PegParty**. When it finishes, open **Releases** and download `PegParty-v0.1.2-Render-Extension.zip` under **Assets**. Use a fresh tag for each release and let the workflow create the release entry. If you use another branch or relay hostname, update the branch in your push command or `PEGPARTY_RELAY` in the workflow. [GitHub Actions tag filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetbranchestags) · [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
