@@ -4,30 +4,50 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish, such as v0.1.2
+        required: true
+        type: string
 
 permissions:
   contents: write
+
+concurrency:
+  group: pegparty-release-${{ inputs.tag || github.ref_name }}
 
 jobs:
   release:
     runs-on: ubuntu-latest
     env:
       PEGPARTY_RELAY: wss://pegparty.onrender.com/party
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - name: Check that the version matches the tag
+      - name: Set the extension version from the release tag
         run: |
-          manifest_version=$(node -p 'require("./extension/manifest.json").version')
-          package_version=$(node -p 'require("./package.json").version')
-          if [[ "$GITHUB_REF_NAME" != "v$manifest_version" || "$package_version" != "$manifest_version" ]]; then
-            echo "The tag, extension manifest version, and package version must match." >&2
-            exit 1
-          fi
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+
+          const tag = process.env.RELEASE_TAG;
+          const match = /^v((?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4}))$/.exec(tag);
+          if (!match || match[1] === '0.0.0' || match[1].split('.').some(part => Number(part) > 65535)) {
+            console.error(`Invalid PegParty release tag: ${tag}. Use a version like v0.1.2.`);
+            process.exit(1);
+          }
+          const path = 'extension/manifest.json';
+          const manifest = JSON.parse(readFileSync(path, 'utf8'));
+          manifest.version = match[1];
+          writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
+          console.log(`Building extension version ${manifest.version} from ${tag}`);
+          JS
       - name: Install relay dependencies
         run: npm ci --omit=dev
       - name: Run sync and relay tests
@@ -36,13 +56,13 @@ jobs:
         run: |
           npm run build -- --relay "$PEGPARTY_RELAY"
           cd dist
-          zip -qr "PegParty-${GITHUB_REF_NAME}-Render-Extension.zip" extension
-          zip -T "PegParty-${GITHUB_REF_NAME}-Render-Extension.zip"
+          zip -qr "PegParty-${RELEASE_TAG}-Render-Extension.zip" extension
+          zip -T "PegParty-${RELEASE_TAG}-Render-Extension.zip"
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "dist/PegParty-${GITHUB_REF_NAME}-Render-Extension.zip" \
+          gh release create "$RELEASE_TAG" \
+            "dist/PegParty-${RELEASE_TAG}-Render-Extension.zip" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "PegParty $GITHUB_REF_NAME"
+            --title "PegParty $RELEASE_TAG"

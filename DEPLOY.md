@@ -82,22 +82,16 @@ Render Free idle behavior is documented below. SweetFox’s frame and episode na
 
 ## Publish GitHub releases automatically
 
-Commit `.github/workflows/release.yml` to your repository once and enable GitHub Actions. The workflow runs when a `v*` tag is pushed. It checks the versions, runs the sync and relay tests, builds the extension for `wss://pegparty.onrender.com/party`, and creates the GitHub release with its installable ZIP under **Assets**. The workflow uses GitHub’s built-in token.
-
-For example, after committing the workflow, an unused next version could be `0.1.2`. From the repository root, run:
+Commit `.github/workflows/release.yml` to your default branch and enable GitHub Actions. Push a version tag such as `v0.1.2` on the commit you want to release. The workflow uses the tag for the extension version, runs the sync and relay tests, and publishes an installable ZIP configured for `wss://pegparty.onrender.com/party`.
 
 ```sh
-npm version 0.1.2 --no-git-tag-version
-```
-
-Set `"version": "0.1.2"` in `extension/manifest.json`. Include any other files intended for the release in the commit. Then run:
-
-```sh
-git add package.json package-lock.json extension/manifest.json
-git commit -m "Release PegParty v0.1.2"
 git push origin main
 git tag -a v0.1.2 -m "PegParty v0.1.2"
 git push origin v0.1.2
 ```
 
-Watch the run under **Actions → Release PegParty**. When it finishes, open **Releases** and download `PegParty-v0.1.2-Render-Extension.zip` under **Assets**. Use a fresh tag for each release and let the workflow create the release entry. If you use another branch or relay hostname, update the branch in your push command or `PEGPARTY_RELAY` in the workflow. [GitHub Actions tag filters](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetbranchestags) · [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create)
+Watch the run under **Actions → Release PegParty**. When it finishes, open **Releases** and find the versioned extension ZIP under **Assets**.
+
+### Retry a tag that already exists
+
+Once the updated workflow is on the default branch, open **Actions → Release PegParty → Run workflow** and select that branch. Enter the original tag, including the `v`, and click **Run workflow**. This builds the code at the existing tag using the updated workflow. If the original tag points to a commit that lacks your intended changes, tag the intended commit with a new version. [GitHub’s guide to manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
