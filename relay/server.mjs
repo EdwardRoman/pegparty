@@ -55,7 +55,7 @@ function broadcast(room, data) {
 }
 
 function roster(room) {
-  return [...room.members.values()].map(({ id, name, color, avatar }) => ({ id, name, color, avatar }));
+  return [...room.members.values()].map(member => ({ id: member.id, name: member.name, ...PegProfile.appearance(member) }));
 }
 
 function log(room, entry) {
@@ -147,7 +147,8 @@ export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, all
       } else if (data.type === "name") {
         const name = clean(data.name, 32) || member.name;
         const appearance = PegProfile.appearance(data);
-        if (name === member.name && appearance.color === member.color && appearance.avatar === member.avatar) return;
+        if (name === member.name && appearance.color === member.color &&
+            appearance.avatar === member.avatar && appearance.avatarImage === member.avatarImage) return;
         Object.assign(member, { name, ...appearance });
         broadcast(room, { type: "members", members: roster(room) });
       } else if (data.type === "action") {

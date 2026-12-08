@@ -12,10 +12,37 @@
   let host, shadow, layoutObserver, monitoredVideo, queued = false;
   let members = [], history = [];
   let fullscreenFrame, frameFullscreen = false, observedRoot;
+  let boostLevel = 100, frameViewActive = false;
+  const playerView = isFrame ? null : new PegPlayerView(() => setPlayerView(false));
   let audio, lastDing = -Infinity;
+  let theme = PegTheme.normalize();
 
-  const request = (message, url = pageUrl) =>
-    chrome.runtime.sendMessage({ pegRequest: true, url, ...message }).catch(() => ({ error: "Extension connection lost. Reload this tab." }));
+  function applyTheme(value) {
+    theme = PegTheme.normalize(value);
+    if (!host) return;
+    PegTheme.apply(host, theme);
+    for (const label of shadow.querySelectorAll(".profile-name")) tintName(label);
+  }
+
+  function tintName(label) {
+    const palette = PegTheme.palette(theme);
+    label.style.color = PegTheme.readable(label.dataset.color, palette.raised, palette.text);
+  }
+
+  chrome.storage.local.get("theme").then(result => applyTheme(result.theme)).catch(() => {});
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.theme) applyTheme(changes.theme.newValue);
+  });
+
+  const request = async (message, url = pageUrl) => {
+    try {
+      const reply = await chrome.runtime.sendMessage({ pegRequest: true, url, ...message });
+      if (reply) return reply;
+    } catch {
+      // Lost extension messages are reported to the popup so Create Party can be retried.
+    }
+    return { error: "PegParty could not reach its background service. Try again." };
+  };
   const media = new PegMedia(message => { void request(message); }, () => {
     render();
     if (isFrame && !!media.sample() !== framePlayer) {
@@ -82,6 +109,20 @@
     return document.querySelector("#kino-frame, #watch-player, #fixture-player") || media.video;
   }
 
+  function setPlayerView(active, tellWorker = true) {
+    if (!playerView || active === !!playerView.element) return { ok: true };
+    if (active && !playerView.open(parentPlayer())) return { error: "Wait for the video player to load." };
+    if (!active) playerView.close();
+    render();
+    if (tellWorker) void request({ kind: "windowFullscreen", active });
+    if (active) node("exit-view")?.focus();
+    return { ok: true };
+  }
+
+  function togglePlayerView() {
+    return setPlayerView(!playerView.element);
+  }
+
   function scanPlayer() {
     let video = null;
     if (isFrame) {
@@ -94,6 +135,7 @@
     }
     if (video !== media.video) media.bind(video);
     const player = parentPlayer();
+    if (playerView?.element && playerView.element !== player) setPlayerView(false);
     if (monitoredVideo !== player && layoutObserver) {
       layoutObserver.disconnect();
       if (player) layoutObserver.observe(player);
@@ -112,6 +154,8 @@
       clearParty();
       pageUrl = response.pageUrl;
     }
+    if (response.boostLevel !== undefined) boostLevel = response.boostLevel;
+    if (response.expanded) frameViewActive = true;
     if (response.welcome && (phase !== "online" || !media.state)) receive(response.welcome);
     else if (response.status && response.status.phase !== phase) receive(response.status);
     else if (!response.status && phase !== "idle") clearParty();
@@ -126,6 +170,7 @@
     const previous = pageUrl;
     pageUrl = Peg.supported(url) ? url.href : null;
     if (previous !== pageUrl || room) {
+      if (playerView?.element) setPlayerView(false);
       clearParty();
       open = true;
       frameFound = framePlayer = false;
@@ -144,6 +189,7 @@
       if (result?.welcome) receive(result.welcome);
       else if (result?.status) receive(result.status);
     }
+    if (result?.boostLevel !== undefined) boostLevel = result.boostLevel;
     if (result?.frame) receive({ type: "frame", ...result.frame });
   }
 
@@ -157,10 +203,11 @@
     const avatar = document.createElement("span");
     avatar.className = "avatar";
     avatar.setAttribute("aria-hidden", "true");
-    avatar.textContent = PegProfile.icon(profile);
+    void PegProfile.drawAvatar(avatar, profile);
     const label = document.createElement("span");
     label.className = "profile-name";
-    label.style.color = PegProfile.colors[PegProfile.appearance(profile).color];
+    label.dataset.color = PegProfile.colorValue(profile.color);
+    tintName(label);
     const text = document.createElement("span");
     text.textContent = profile.name + suffix;
     label.append(avatar, text);
@@ -172,7 +219,10 @@
     item.className = entry.kind === "chat" ? "chat" : "activity";
     if (entry.kind === "chat") {
       const label = document.createElement("strong");
-      label.append(profileName(entry));
+      const author = entry.author ?
+        members.find(member => member.id === entry.author) : null;
+      // Older history may omit the avatar field. Use a matching member when available.
+      label.append(profileName(Object.hasOwn(entry, "avatarImage") ? entry : { ...author, ...entry }));
       item.append(label);
     }
     const body = document.createElement("span");
@@ -265,6 +315,7 @@
     host = document.createElement("div");
     host.id = "pegparty-root";
     shadow = host.attachShadow({ mode: "open" });
+    PegTheme.apply(host, theme);
     const styles = new CSSStyleSheet();
     styles.replaceSync(PEG_PANEL_STYLE);
     shadow.adoptedStyleSheets = [styles];
@@ -275,7 +326,7 @@
         <button class="drawer" id="drawer" aria-controls="panel" aria-expanded="false" aria-label="Show chat" hidden><span aria-hidden="true">‹</span></button>
         <button class="start" id="start">Click to start playback</button>
         <section class="panel" id="panel" aria-label="PegParty chat">
-          <header><span class="mark" aria-hidden="true">▶</span><div class="heading"><strong>PegParty</strong>
+          <header><span class="mark" id="chat-logo" aria-hidden="true">▶</span><div class="heading"><strong>PegParty</strong>
             <div class="status" id="status" role="status"><span class="dot"></span><span id="phase"></span></div></div>
             <button class="close" id="close" aria-label="Close chat">×</button></header>
           <details class="members"><summary id="count">0 members</summary><div class="member-list" id="members"></div></details>
@@ -285,8 +336,10 @@
           <div class="controls"><button id="copy">Copy invite</button><button id="sync">Resync</button><button class="leave" id="leave">Leave</button></div>
         </section>
       </div>
-      <div class="toast-stack" id="toasts" aria-hidden="true" hidden></div>`;
+      <div class="toast-stack" id="toasts" aria-hidden="true" hidden></div>
+      <button class="exit-view" id="exit-view" hidden>Exit fullscreen</button>`;
     shadow.append(template.content.cloneNode(true));
+    void PegProfile.paintImage(node("chat-logo"), PEG_CONFIG.logo, "image/png", 48);
     for (const type of ["pointerdown", "click", "dblclick"]) {
       shadow.addEventListener(type, event => event.stopPropagation());
     }
@@ -297,6 +350,7 @@
       render();
       if (!open) node("drawer").focus();
     };
+    node("exit-view").onclick = () => setPlayerView(false);
     node("start").onclick = () => media.apply(true, true);
     node("sync").onclick = () => { void request({ kind: "sync" }); };
     node("leave").onclick = () => { clearParty(); void request({ kind: "leave" }); };
@@ -349,17 +403,18 @@
     }
     const pinnedPlayer = !isFrame && location.origin === "https://sweetfox.st" &&
       document.documentElement.classList.contains("kw-pin");
-    const fullscreenChat = !!fullscreen || frameFullscreen || pinnedPlayer;
+    const expanded = playerView?.element;
+    const fullscreenChat = !!fullscreen || frameFullscreen || pinnedPlayer || !!expanded;
     const active = phase !== "idle" && !!pageUrl;
     const showPanel = active && (!isFrame || fullscreenChat);
     const showStart = active && media.blocked;
-    if ((!showPanel && !showStart) || fullscreen instanceof HTMLVideoElement ||
+    if ((!showPanel && !showStart && !expanded) || fullscreen instanceof HTMLVideoElement ||
         fullscreen instanceof HTMLIFrameElement) {
       host?.remove();
       return;
     }
     ensurePanel();
-    const parent = fullscreen || document.body;
+    const parent = fullscreen || expanded || document.body;
     if (host.parentElement !== parent) parent.append(host);
     const rect = parentPlayer()?.getBoundingClientRect();
     const top = fullscreenChat || isFrame || innerHeight < 470 ? 12 : Math.max(12, Math.min(155, rect?.top ?? 72));
@@ -380,6 +435,7 @@
     drawer.title = open ? "Hide chat" : "Show chat";
     node("launch").setAttribute("aria-expanded", String(open));
     node("start").hidden = !showStart;
+    node("exit-view").hidden = !expanded;
     node("status").dataset.online = String(phase === "online");
     node("status").dataset.error = String(phase === "error");
     node("phase").textContent = ({
@@ -396,6 +452,23 @@
 
   chrome.runtime.onMessage.addListener((data, sender, respond) => {
     if (sender.id !== chrome.runtime.id) return;
+    if (typeof data.pegViewActive === "boolean" && isFrame) frameViewActive = data.pegViewActive;
+    if (Number.isFinite(data.pegBoostLevel)) {
+      boostLevel = data.pegBoostLevel;
+      return;
+    }
+    if (!isFrame && data.pegCloseView) {
+      setPlayerView(false, false);
+      return;
+    }
+    if (!isFrame && data.pegExitView) {
+      respond(setPlayerView(false));
+      return;
+    }
+    if (!isFrame && data.pegToggleView) {
+      respond(togglePlayerView());
+      return;
+    }
     if (data.pegSample && isFrame) {
       respond(media.sample());
       return;
@@ -410,9 +483,13 @@
     }
     if (!data.pegPopup || isFrame) return;
     const handle = async () => {
-      if (data.pegPopup === "status") return { phase, supported: !!pageUrl, detail: detail || (phase === "online" ? playerMessage() : ""), invite, hasPlayer: !!media.video || frameFound || !!document.querySelector("#kino-player[src^=\"https://player.vidqueen.st/embed/\"]") };
+      void changeRoute();
+      if (data.pegPopup === "status") return {
+        avatarSupport: phase === "online" ? members.some(member => Object.hasOwn(member, "avatarImage")) : undefined,
+        phase, supported: !!pageUrl, detail: detail || (phase === "online" ? playerMessage() : ""), invite, hasPlayer: !!media.video || frameFound || !!document.querySelector("#kino-player[src^=\"https://player.vidqueen.st/embed/\"]") };
       if (!pageUrl) return { error: "Open a SweetFox watch page first." };
       if (data.pegPopup === "create") {
+        if (["online", "connecting", "reconnecting"].includes(phase)) return { ok: true };
         phase = "connecting";
         open = true;
         render();
@@ -422,7 +499,7 @@
       }
       if (data.pegPopup === "chat") { open = true; render(); return { ok: true }; }
       if (data.pegPopup === "leave") clearParty();
-      return request({ kind: data.pegPopup, name: data.name, color: data.color, avatar: data.avatar });
+      return request({ kind: data.pegPopup, name: data.name, color: data.color, avatar: data.avatar, avatarImage: data.avatarImage });
     };
     handle().then(respond, () => respond({ error: "PegParty action failed." }));
     return true;
@@ -445,11 +522,29 @@
     });
   }
 
+  window.addEventListener("click", event => {
+    if (!event.isTrusted || boostLevel <= 100 || !pageUrl || document.fullscreenElement) return;
+    const button = event.target instanceof Element && event.target.closest("button");
+    const nativeLabel = button?.getAttribute("aria-label") || button?.title || button?.textContent;
+    if (!nativeLabel || !/^(?:player |video-only )?full ?screen(?: iframe)?$/i.test(nativeLabel.trim())) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (isFrame) void request({ kind: "togglePlayerView" });
+    else togglePlayerView();
+  }, true);
+
   // VidQueen listens high in the capture path. Keep its shortcuts out of our text field
   // while preserving the browser's default typing and editing behavior.
   for (const type of ["keydown", "keypress", "keyup"]) {
     window.addEventListener(type, event => {
       const field = node("message");
+      if (type === "keydown" && event.key === "Escape" && (playerView?.element || frameViewActive)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (isFrame) void request({ kind: "exitPlayerView" });
+        else setPlayerView(false);
+        return;
+      }
       if (!field || event.composedPath()[0] !== field) return;
       event.stopImmediatePropagation();
       if (type === "keydown" && event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
@@ -470,7 +565,9 @@
       const result = await request({ kind: "attach", quiet: true, needWelcome });
       if (pageUrl !== url || phase === "idle") return;
       if (result?.welcome && phase !== "online") receive(result.welcome);
-      else if (result?.status && result.status.phase !== phase && result.status.phase !== "online") receive(result.status);
+      else if (result?.status && result.status.phase !== phase && result.status.phase !== "online") {
+        receive(result.status);
+      }
     }, 3000);
   } else {
     window.addEventListener("message", event => {

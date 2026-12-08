@@ -33,12 +33,16 @@ async function post(page, text) {
   await pane(page).getByRole("button", { name: "Send", exact: true }).click();
 }
 
-async function toggleDrawer(page) {
+const backgroundOf = locator => locator.evaluate(el => getComputedStyle(el).backgroundColor);
+
+async function toggleDrawer(page, accent) {
   const hide = page.getByRole("button", { name: "Hide chat" });
   assert.equal(await hide.getAttribute("aria-expanded"), "true");
+  assert.equal(await backgroundOf(hide), accent);
   await hide.click();
   const show = page.getByRole("button", { name: "Show chat" });
   assert.equal(await show.getAttribute("aria-expanded"), "false");
+  assert.equal(await backgroundOf(show), accent);
   await pane(page).waitFor({ state: "hidden" });
   await show.click();
   await pane(page).waitFor();
@@ -63,6 +67,18 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
     await rm(root, { recursive: true, force: true });
   });
   if (!server.listening) await once(server, "listening");
+  let oldRelayProfiles = false;
+  wss.on("connection", socket => {
+    const send = socket.send.bind(socket);
+    socket.send = (raw, ...args) => {
+      const message = JSON.parse(raw);
+      if (message.entry?.text === "Legacy chat profile") delete message.entry.avatarImage;
+      if (oldRelayProfiles && message.members) {
+        for (const member of message.members) delete member.avatarImage;
+      }
+      return send(JSON.stringify(message), ...args);
+    };
+  });
   let firstAttemptRejected = false;
   server.prependOnceListener("upgrade", (req, socket) => {
     firstAttemptRejected = true;
@@ -105,6 +121,7 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
 
   const alice = await profile("Alice", false);
   const bob = await profile("Bob", true);
+  alice.harness.simulateInitialRouteRace();
   const a = alice.page;
   const b = bob.page;
 
@@ -121,10 +138,17 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
     await popup.getByText("Version 1.0.0 is available.").waitFor();
     assert.equal(await popup.getByRole("link", { name: /View release/ }).getAttribute("href"),
       "https://github.com/EdwardRoman/pegparty/releases/latest");
-    await popup.getByRole("combobox", { name: "Name color" }).selectOption("mint");
-    await popup.getByRole("combobox", { name: "Avatar" }).selectOption("fox");
+    await popup.getByLabel("Name color").fill("#47b5c9");
+    await popup.getByLabel("Avatar", { exact: true }).setInputFiles("extension/icons/48.png");
+    await popup.getByText("Image ready. Save profile to use it.").waitFor();
+    await popup.locator("#preview-icon canvas").waitFor();
     await popup.getByRole("button", { name: "Save profile" }).click();
     await popup.getByText("Profile saved.").waitFor();
+    const gain = popup.getByRole("slider", { name: "Volume boost" });
+    await gain.press("End");
+    await until(async () => !await gain.isDisabled() && alice.harness.audioTrace.gain === 3, "Full boost did not set the audio graph gain");
+    await gain.press("Home");
+    await until(() => alice.harness.audioTrace.stopped === alice.harness.audioTrace.captured, "100% did not release audio capture");
     await popup.getByRole("button", { name: "Create Party" }).click();
     await popup.getByText("Connected", { exact: true }).waitFor();
     await connected(a);
@@ -150,6 +174,29 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await pane(a).getByText("2 members").click();
   await pane(a).getByText("Alice (you)", { exact: true }).waitFor();
   await pane(a).getByText("Bob", { exact: true }).waitFor();
+  await shadow(a).locator("#chat-logo canvas").waitFor();
+  const settings = await alice.harness.popup();
+  await settings.getByText("Theme", { exact: true }).click();
+  await settings.getByLabel("Palette").selectOption("light");
+  await settings.getByLabel("Accent color").fill("#d84c72");
+  await settings.getByLabel("Accent color").dispatchEvent("change");
+  await until(() => shadow(a).evaluate(el => el.style.getPropertyValue("--pp-accent") === "#d84c72"),
+    "Chat theme did not update with the popup");
+  assert.equal(await shadow(a).evaluate(el => el.style.getPropertyValue("--pp-scheme")), "light");
+  assert.equal(await backgroundOf(pane(a)), "rgb(251, 234, 242)");
+  assert.equal(await backgroundOf(pane(a).locator("header")), "rgb(235, 204, 225)");
+  assert.equal(await backgroundOf(settings.locator("html")), "rgb(245, 231, 240)");
+  assert.equal(await shadow(b).evaluate(el => el.style.getPropertyValue("--pp-scheme")), "dark");
+  assert.equal(await settings.locator("html").evaluate(el => el.style.getPropertyValue("--pp-accent")), "#d84c72");
+  await settings.close();
+  const reopened = await alice.harness.popup();
+  await reopened.getByText("Theme", { exact: true }).click();
+  assert.equal(await reopened.getByLabel("Palette").inputValue(), "light");
+  assert.equal(await reopened.getByLabel("Accent color").inputValue(), "#d84c72");
+  await reopened.getByRole("button", { name: "Reset accent" }).click();
+  await until(() => shadow(a).evaluate(el => el.style.getPropertyValue("--pp-accent") === "#8450a9"),
+    "Chat did not restore the palette's accent");
+  await reopened.close();
   await wait(a, () => window.pegNotesPlayed >= 2);
 
   await b.getByRole("button", { name: "Play / pause" }).click();
@@ -165,8 +212,10 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await post(a, "Hi from Alice");
   await pane(b).getByText("Hi from Alice", { exact: true }).waitFor();
   const styled = pane(b).locator(".chat").filter({ hasText: "Hi from Alice" });
-  assert.equal(await styled.locator(".avatar").textContent(), "🦊");
-  assert.equal(await styled.locator(".profile-name").evaluate(el => getComputedStyle(el).color), "rgb(160, 232, 197)");
+  await styled.locator(".avatar canvas").waitFor();
+  await post(a, "Legacy chat profile");
+  await pane(b).locator(".chat").filter({ hasText: "Legacy chat profile" }).locator(".avatar canvas").waitFor();
+  assert.equal(await styled.locator(".profile-name").evaluate(el => getComputedStyle(el).color), "rgb(71, 181, 201)");
   await wait(b, () => window.pegNotesPlayed >= 2);
   await post(b, "<b>Hi from Bob</b>");
   await pane(a).getByText("<b>Hi from Bob</b>", { exact: true }).waitFor();
@@ -184,12 +233,22 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await speed.click();
   await until(() => video(a).evaluate(v => v.playbackRate === 1), "Normal speed did not reach the host");
 
+  const bobSettings = await bob.harness.popup();
+  await bobSettings.getByText("Theme", { exact: true }).click();
+  await bobSettings.getByLabel("Palette").selectOption("ocean");
+  await bobSettings.getByLabel("Accent color").fill("#e0c45a");
+  await bobSettings.getByLabel("Accent color").dispatchEvent("change");
+  const bobAccent = "rgb(224, 196, 90)";
+  await until(async () => await backgroundOf(pane(b)) === "rgb(35, 51, 52)", "Custom accent did not tint the panel");
+  await bobSettings.close();
+  assert.equal(await backgroundOf(b.getByRole("button", { name: "Close chat" })), bobAccent);
   await b.getByRole("button", { name: "Close chat" }).click();
+  assert.equal(await backgroundOf(b.getByRole("button", { name: "Open PegParty chat" })), bobAccent);
   await b.getByRole("button", { name: "Open PegParty chat" }).click();
   await b.getByRole("button", { name: "Player fullscreen", exact: true }).click();
   await wait(b, () => document.fullscreenElement?.id === "fixture-player");
   await pane(b).getByText("Connected", { exact: true }).waitFor();
-  await toggleDrawer(b);
+  await toggleDrawer(b, bobAccent);
   const messageField = pane(b).getByRole("textbox", { name: "Message" });
   await messageField.pressSequentially("Chat in fullscreen");
   await messageField.press("ArrowLeft");
@@ -199,7 +258,9 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await pane(a).getByText("Chat in fullscreen", { exact: true }).waitFor();
   await b.getByRole("button", { name: "Hide chat" }).click();
   await post(a, "Fullscreen overlay");
-  await shadow(b).locator("#toasts").getByText("Fullscreen overlay").waitFor();
+  const overlay = shadow(b).locator("#toasts .chat").filter({ hasText: "Fullscreen overlay" });
+  await overlay.waitFor();
+  assert.equal(await overlay.evaluate(el => getComputedStyle(el).borderLeftColor), bobAccent);
   await b.getByRole("button", { name: "Show chat" }).click();
   await shadow(b).locator("#toasts").waitFor({ state: "hidden" });
   await b.evaluate(() => document.exitFullscreen());
@@ -267,7 +328,7 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await position(bf, 85);
   await bf.getByRole("button", { name: "Player fullscreen", exact: true }).click();
   await pane(bf).getByText("Connected", { exact: true }).waitFor();
-  await toggleDrawer(bf);
+  await toggleDrawer(bf, bobAccent);
   const framedMessage = pane(bf).getByRole("textbox", { name: "Message" });
   await framedMessage.pressSequentially("Chat inside the player frame");
   await framedMessage.press("ArrowLeft");
@@ -276,9 +337,47 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await pane(a).getByText("Chat inside the player frame", { exact: true }).waitFor();
   await b.evaluate(() => document.exitFullscreen());
   await b.getByRole("button", { name: "Fullscreen iframe" }).click();
-  await toggleDrawer(bf);
+  await toggleDrawer(bf, bobAccent);
   await post(bf, "Chat with the iframe fullscreen");
   await pane(a).getByText("Chat with the iframe fullscreen", { exact: true }).waitFor();
-  await bf.getByRole("button", { name: "Leave", exact: true }).click();
+  await b.evaluate(() => document.exitFullscreen());
+  const popup = await bob.harness.popup();
+  await popup.getByRole("slider", { name: "Volume boost" }).press("End");
+  await until(() => bob.harness.audioTrace.captured === 1, "Volume boost did not start");
+  assert.equal(await popup.getByRole("button", { name: "Fill screen" }).count(), 0);
+  await popup.close();
+
+  const playerFrame = b.locator("#fixture-player iframe");
+  const frameDocument = await playerFrame.elementHandle();
+  await bf.getByRole("button", { name: "Player fullscreen", exact: true }).click();
+  const expanded = b.locator("#fixture-player[data-pegparty-expanded]");
+  await expanded.waitFor();
+  await until(() => bob.harness.windowTrace.state === "fullscreen", "Player control did not request browser fullscreen");
+  assert.equal(bob.harness.audioTrace.stopped, 0);
+  assert.equal(await b.evaluate(() => document.fullscreenElement), null);
+  assert.equal(await playerFrame.evaluate((element, before) => element === before, frameDocument), true);
+  await post(b, "Chat while boosted");
+  await pane(a).getByText("Chat while boosted", { exact: true }).waitFor();
+  await b.getByRole("button", { name: "Exit fullscreen" }).click();
+  await expanded.waitFor({ state: "hidden" });
+  await until(() => bob.harness.windowTrace.state === "maximized", "Exiting did not restore the previous window state");
+
+  bob.harness.windowTrace.decline = true;
+  await bf.getByRole("button", { name: "Player fullscreen", exact: true }).click();
+  await expanded.waitFor();
+  const dimensions = await expanded.evaluate(element => ({
+    topLayer: element.matches(":popover-open"), width: element.getBoundingClientRect().width, viewport: innerWidth,
+  }));
+  assert.equal(dimensions.topLayer, true);
+  assert.equal(dimensions.width, dimensions.viewport);
+  assert.equal(bob.harness.audioTrace.stopped, 0);
+  await b.getByRole("button", { name: "Exit fullscreen" }).click();
+  await pane(b).getByRole("button", { name: "Leave", exact: true }).click();
+  oldRelayProfiles = true;
+  await a.goto(origin + "/watch?legacy=1");
+  const legacyPopup = await alice.harness.popup();
+  await legacyPopup.getByRole("button", { name: "Create Party" }).click();
+  await legacyPopup.getByText("The party relay needs an update to share uploaded avatars and custom name colors.").waitFor();
+  await legacyPopup.close();
   assert.deepEqual(errors, []);
 });

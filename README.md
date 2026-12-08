@@ -48,11 +48,21 @@ Anyone with the invite and a matching relay can join. Share invitations and rela
 
 ## Chat profiles and updates
 
-Open the extension menu to choose a display name, name color, and avatar. Click **Save profile** to share your appearance. The menu also shows the installed version and links to GitHub when a newer release is available.
+Open the extension menu to pick any name color and upload a PNG, JPEG, WebP, GIF, or AVIF avatar. PegParty crops the image to a small square for chat. Click **Save profile** to share your appearance. The menu also shows the installed version and links to GitHub when a newer release is available. If PegParty reports that the relay needs an update, deploy the updated relay before sharing uploaded avatars and custom name colors.
+
+Expand **Theme** in the extension menu to choose a palette and an accent color. The palette changes the popup and chat surfaces, and a custom accent adds a tint to both. The accent also colors the chat controls, the fullscreen minimize arrow, and the message overlays. Other viewers keep their own theme.
 
 When you hide the drawer in player fullscreen, new messages briefly appear over the video. The chat input keeps typing and editing shortcuts away from the player. **Alert sounds** can be turned off in the extension menu. The browser may require a click in the watch tab before audio alerts can play.
 
 When Render is waking up, PegParty retries the first connection automatically for up to about 90 seconds. Keep the watch tab open during that time.
+
+## Volume boost
+
+On a SweetFox watch page, turn the **Volume boost** dial in the extension menu or use the slider. It boosts audio from your current tab up to 300%. Other viewers keep their own audio settings. Return the dial to 100% to stop capturing the tab and restore its normal audio path. Chrome or Edge can show its tab-capture indicator while boost is active.
+
+With boost active, click the player's **Full screen** button. PegParty grows the existing player and asks Chrome or Edge to enter browser-window fullscreen. If the browser declines, the video fills the tab and the browser toolbar remains visible. Use **Exit fullscreen** or Escape to go back. Audio boost and fullscreen chat stay active in either view.
+
+
 
 ## Exercise the local fixture
 

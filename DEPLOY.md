@@ -63,7 +63,7 @@ Zip **only** `dist/extension` and send that ZIP to the other viewer. Both of you
 
 For PegParty 0.1.1, install the new extension folder on both computers. Rapid seek improvements and the fullscreen chat arrow work with the original relay. To share playback speed while someone holds fast-forward, copy the updated `relay/server.mjs` into your GitHub repository, commit it, and push the branch connected to Render. If auto-deploy is disabled, choose **Manual Deploy → Deploy latest commit** on Render. The relay URL stays the same. The restart clears existing rooms, so create a fresh invite after the deploy. On the original relay, 0.1.1 shares the new position when fast-forward ends.
 
-With PegParty 0.1.3, push the updated project to GitHub and let Render redeploy before testing name colors and avatars across viewers. The updated relay uses both `relay/server.mjs` and `extension/profile.js`. After Render shows the deploy is live, make a fresh party with the updated extension on both computers. The existing Render URL still works.
+For uploaded avatars and custom name colors, push the updated project to GitHub and let Render redeploy. The relay uses both `relay/server.mjs` and `extension/profile.js`. After deployment, install the updated extension on both computers and create a fresh party. The existing Render URL still works. Volume boost runs in the local browser.
 
 ## 4. Test it together
 

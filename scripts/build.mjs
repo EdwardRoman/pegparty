@@ -35,7 +35,7 @@ const matchPatterns = list => [...new Set(list.map(origin => {
     const url = new URL(origin);
     return url.protocol + "//" + url.hostname + "/*";
 }))];
-const files = ["config.js", "common.js", "profile.js", "panel-style.js", "media.js", "watch.js"];
+const files = ["config.js", "common.js", "profile.js", "theme.js", "panel-style.js", "player-view.js", "media.js", "watch.js"];
 manifest.content_scripts = [
   { matches: matchPatterns(origins), js: files, run_at: "document_start" },
   { matches: matchPatterns(frameOrigins).map(pattern => pattern.replace(/\*$/, "embed/*")), js: files, run_at: "document_start", all_frames: true },
@@ -52,6 +52,7 @@ const out = resolve(values.out);
 await mkdir(out, { recursive: true });
 await cp(new URL("../extension/", import.meta.url), out, { recursive: true });
 await writeFile(resolve(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+const logo = (await readFile(new URL("../extension/icons/48.png", import.meta.url))).toString("base64");
 await writeFile(resolve(out, "config.js"),
-  "globalThis.PEG_CONFIG = " + JSON.stringify({ relay: relay.href, health: health.href, origins, frameOrigins }) + ";\n");
+  "globalThis.PEG_CONFIG = " + JSON.stringify({ relay: relay.href, health: health.href, origins, frameOrigins, logo }) + ";\n");
 console.log("Load unpacked from " + out);

@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="popup.css">
 <body>
 <header>
-  <span class="mark" aria-hidden="true">▶</span>
+  <img class="mark" src="icons/128.png" width="44" height="44" alt="">
   <div><h1>PegParty</h1><p id="version"></p></div>
 </header>
 <main>
@@ -16,13 +16,29 @@
     <label for="name">Display name</label>
     <input id="name" maxlength="32" placeholder="Choose a name" autocomplete="off">
     <div class="appearance">
-      <label>Name color <select id="color"></select></label>
-      <label>Avatar <select id="avatar"></select></label>
+      <label>Name color <input id="color" type="color"></label>
+      <label class="avatar-picker">Avatar <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
     </div>
-    <div class="profile-preview"><span id="preview-icon" aria-hidden="true"></span><strong id="preview-name"></strong></div>
+    <div class="profile-preview"><span id="preview-icon" aria-hidden="true"></span><strong id="preview-name"></strong><button id="remove-avatar" type="button" hidden>Remove</button></div>
     <div class="preferences"><label><input type="checkbox" id="sounds" checked> Alert sounds</label><button type="submit">Save profile</button></div>
   </form>
+  <section id="boost" class="boost" hidden aria-label="Video volume">
+    <span id="boost-knob" class="knob" aria-hidden="true"></span>
+    <div class="boost-setting"><label for="boost-level">Volume boost <output id="boost-value" for="boost-level">100%</output></label>
+      <input id="boost-level" type="range" min="100" max="300" step="10" value="100">
+      <p id="boost-note" class="hint" role="status"></p>
+    </div>
+  </section>
+  <details class="theme" id="theme-menu">
+    <summary>Theme</summary>
+    <div class="theme-fields">
+      <label>Palette <select id="theme-preset"></select></label>
+      <label>Accent color <input id="theme-accent" type="color"></label>
+    </div>
+    <button id="theme-reset" type="button">Reset accent</button>
+  </details>
   <p class="hint" id="hint"></p>
+  <p id="avatar-note" class="hint" hidden>The party relay needs an update to share uploaded avatars and custom name colors.</p>
   <button class="primary" id="create" hidden>Create Party</button>
   <section id="active" hidden aria-label="Party controls">
     <button class="primary" id="copy">Copy invite link</button>
@@ -32,6 +48,7 @@
   <p class="feedback" id="feedback" role="status"></p>
 </main>
 <script src="profile.js"></script>
+<script src="theme.js"></script>
 <script type="module" src="popup.js"></script>
 </body>
 </html>
