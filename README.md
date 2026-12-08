@@ -2,6 +2,8 @@
 
 PegParty is a Manifest V3 extension for synchronized viewing and chat on SweetFox. Each browser plays its own video using SweetFox’s normal controls. The relay carries playback state, display names, and chat.
 
+For a hosted relay, follow the [GitHub and Render deployment guide](DEPLOY.md).
+
 ## Run the relay and build the extension
 
 Install Node.js 22 or newer. In the project directory, run:
@@ -11,7 +13,7 @@ npm ci
 npm run relay
 ```
 
-The default relay listens on `ws://127.0.0.1:8787/party`. The project ZIP includes a matching unpacked build at `dist/extension`. To regenerate it, run `npm run build`.
+The default local relay listens on `ws://127.0.0.1:8787/party`. Run `npm run build` to generate a matching local extension at `dist/extension`. The hosted download already points to `wss://pegparty.onrender.com/party`.
 
 1. In **Chrome**, open `chrome://extensions`. In **Edge**, open `edge://extensions`.
 2. Enable **Developer mode**, select **Load unpacked**, and choose the generated `dist/extension` directory. Pin PegParty from the browser’s extensions menu.
