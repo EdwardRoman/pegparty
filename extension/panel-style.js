@@ -5,11 +5,19 @@ globalThis.PEG_PANEL_STYLE = `
 .shell{position:fixed;z-index:2147483646;top:var(--peg-top,72px);right:var(--peg-right,18px);width:min(324px,calc(100vw - 24px));height:min(506px,calc(100dvh - var(--peg-top,72px) - 14px));font:13px/1.45 system-ui,sans-serif;color:#f9f2f4;pointer-events:none;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 button,input{font:inherit}button{cursor:pointer;color:inherit}button:disabled{opacity:.48;cursor:default}
 button:focus-visible,input:focus-visible{outline:2px solid #ffa698;outline-offset:2px}
-.launch,.panel,.start{pointer-events:auto}
+.launch,.panel,.start,.drawer{pointer-events:auto}
 .launch,.start{border:1px solid #60434e;background:#241923;border-radius:12px;padding:8px 13px;box-shadow:0 5px 20px #0006;font-weight:650}
 .launch span{color:#ffa698;margin-right:5px}
 .start{background:#ffa698;color:#29191e;border-color:#ffa698}
 .panel{width:100%;min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden;background:#201822;border:1px solid #493742;border-radius:17px;box-shadow:0 16px 45px #090509a0}
+.shell[data-fullscreen="true"]{right:12px;width:min(324px,calc(100vw - 56px))}
+.drawer{position:absolute;top:11px;right:-12px;display:grid;place-items:center;width:32px;height:42px;padding:0;border:1px solid #60434e;border-radius:10px 0 0 10px;background:#241923;color:#ffa698;box-shadow:0 5px 18px #0006;transition:right 180ms ease}
+.drawer span{font-size:28px;line-height:1;transform:translateY(-2px)}
+.shell[data-open="true"] .drawer{right:calc(100% + 5px);border-radius:10px}
+.shell[data-open="true"] .drawer span{transform:translateY(-2px) rotate(180deg)}
+.shell[data-fullscreen="true"] .panel{transition:transform 180ms ease,visibility 180ms}
+.shell[data-fullscreen="true"][data-open="false"] .panel{transform:translateX(calc(100% + 14px));visibility:hidden;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.drawer,.shell[data-fullscreen="true"] .panel{transition:none}}
 header{padding:13px 14px 11px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #3a2b38}
 .mark{width:32px;height:32px;display:grid;place-items:center;border-radius:10px;background:#ffa698;color:#28161d;font-weight:900;flex:none}
 .heading{flex:1;min-width:0}.heading strong{display:block;font-size:14px;letter-spacing:.02em}

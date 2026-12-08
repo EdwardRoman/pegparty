@@ -43,7 +43,7 @@ Anyone with the invite and a matching relay can join. Share invitations and rela
 
 1. Open the same SweetFox title using **Direct / VidQueen**. On the host, use the player until the video is ready. In PegParty, save a display name, click **Create Party**, wait for **Connected**, then click **Copy invite link**.
 2. On the guest’s browser, install the matching build and save a display name. Open the copied URL. The watch route should load and PegParty should join automatically. If **Click to start playback** appears, click it in the player. Each viewer may need to make their own normal source or access choices.
-3. Take turns playing, pausing, and seeking with the player controls at normal speed. Check that both timelines agree. Expand the member list and exchange a chat message in each direction. Use **Close chat** and **Open PegParty chat**, then try the player’s fullscreen button.
+3. Take turns playing, pausing, and skipping with the player controls. If your relay is on 0.1.1 or later, try holding to fast-forward, then releasing to return the party to normal speed. Expand the member list and exchange a chat message in each direction. Use the arrow on the right edge in player fullscreen to slide chat out and back in.
 4. Briefly disconnect the guest’s network while the host stays connected. Change playback on the host. Restore the guest’s connection and check that the shared state returns. **Resync** requests a fresh position and playback state. Use **Leave** to leave explicitly.
 
 ## Exercise the local fixture
@@ -75,7 +75,7 @@ Run `npm test` for the two-profile Chromium fixture suite. Set `CHROMIUM_BIN` to
 - The live movie and TV watch pages loaded. Default **Direct / VidQueen** renders `iframe#kino-player` from `https://player.vidqueen.st`. The player code served by that origin renders an HTML5 video once a media source is resolved. Switching from episode 1 to episode 2 on the inspected TV page changed the hash route and replaced the iframe in the same document.
 - The inspected movie remained on **Fetching Media** in the cloud browser and mounted no playable video during observation. Live playback, native controls, the live player’s fullscreen behavior, and an installed two-person SweetFox session remain to be verified.
 - PegParty’s default build targets SweetFox and the verified VidQueen embed path. When the active watch URL changes, the old party ends for that tab. Start a new party for the new episode. Source changes, alternative embed origins, and coordinated episode changes are outside this release.
-- In the fixture, chat works inside fullscreen when the player fullscreens a regular HTML container. Native video-only fullscreen and picture-in-picture expose only the video surface. Exit those modes to reopen chat. The live VidQueen fullscreen path still needs a browser that can load the media.
+- In the fixture, the chat drawer works when the player fullscreens a regular HTML container, including inside a cross-origin iframe. Use the right-edge arrow to hide or show it. Native video-only fullscreen and picture-in-picture expose only the video surface. Exit those modes to reopen chat. The live VidQueen fullscreen path still needs a browser that can load the media.
 
 ### What to send if the SweetFox check needs follow-up
 

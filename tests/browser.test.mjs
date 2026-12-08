@@ -33,6 +33,17 @@ async function post(page, text) {
   await pane(page).getByRole("button", { name: "Send", exact: true }).click();
 }
 
+async function toggleDrawer(page) {
+  const hide = page.getByRole("button", { name: "Hide chat" });
+  assert.equal(await hide.getAttribute("aria-expanded"), "true");
+  await hide.click();
+  const show = page.getByRole("button", { name: "Show chat" });
+  assert.equal(await show.getAttribute("aria-expanded"), "false");
+  await pane(page).waitFor({ state: "hidden" });
+  await show.click();
+  await pane(page).waitFor();
+}
+
 test("two independent Chromium profiles synchronize native media, chat, reconnect and fullscreen", { timeout: 125_000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "pegparty-test-"));
   const contexts = [];
@@ -131,11 +142,23 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   assert.equal(await activity(a).filter({ hasText: "paused playback." }).count(), 1);
   assert.equal(await activity(a).filter({ hasText: "seeked to" }).count(), 2);
 
+  const skip = a.getByRole("button", { name: "Skip 10 seconds" });
+  const beforeSkip = await video(a).evaluate(v => v.currentTime);
+  await skip.focus();
+  for (let i = 0; i < 3; i++) await a.keyboard.press("Enter");
+  await position(b, beforeSkip + 30);
+  const speed = b.getByRole("button", { name: "Toggle 2× speed" });
+  await speed.click();
+  await until(() => video(a).evaluate(v => v.playbackRate === 2), "Fast-forward speed did not reach the host");
+  await speed.click();
+  await until(() => video(a).evaluate(v => v.playbackRate === 1), "Normal speed did not reach the host");
+
   await b.getByRole("button", { name: "Close chat" }).click();
   await b.getByRole("button", { name: "Open PegParty chat" }).click();
   await b.getByRole("button", { name: "Player fullscreen", exact: true }).click();
   await wait(b, () => document.fullscreenElement?.id === "fixture-player");
   await pane(b).getByText("Connected", { exact: true }).waitFor();
+  await toggleDrawer(b);
   await post(b, "Chat in fullscreen");
   await pane(a).getByText("Chat in fullscreen", { exact: true }).waitFor();
   await b.evaluate(() => document.exitFullscreen());
@@ -201,8 +224,14 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await position(bf, 85);
   await bf.getByRole("button", { name: "Player fullscreen", exact: true }).click();
   await pane(bf).getByText("Connected", { exact: true }).waitFor();
+  await toggleDrawer(bf);
   await post(bf, "Chat inside the player frame");
   await pane(a).getByText("Chat inside the player frame", { exact: true }).waitFor();
+  await b.evaluate(() => document.exitFullscreen());
+  await b.getByRole("button", { name: "Fullscreen iframe" }).click();
+  await toggleDrawer(bf);
+  await post(bf, "Chat with the iframe fullscreen");
+  await pane(a).getByText("Chat with the iframe fullscreen", { exact: true }).waitFor();
   await bf.getByRole("button", { name: "Leave", exact: true }).click();
   assert.deepEqual(errors, []);
 });

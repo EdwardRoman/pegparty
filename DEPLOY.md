@@ -59,6 +59,10 @@ Zip **only** `dist/extension` and send that ZIP to the other viewer. Both of you
 2. Enable **Developer mode**, click **Load unpacked**, and select the built folder. Pin PegParty in the toolbar.
 3. If PegParty is already installed from that folder, click its **Reload** button. Refresh existing SweetFox tabs.
 
+## Updating an existing relay and extension
+
+For PegParty 0.1.1, install the new extension folder on both computers. Rapid seek improvements and the fullscreen chat arrow work with the original relay. To share playback speed while someone holds fast-forward, copy the updated `relay/server.mjs` into your GitHub repository, commit it, and push the branch connected to Render. If auto-deploy is disabled, choose **Manual Deploy → Deploy latest commit** on Render. The relay URL stays the same. The restart clears existing rooms, so create a fresh invite after the deploy. On the original relay, 0.1.1 shares the new position when fast-forward ends.
+
 ## 4. Test it together
 
 1. Wake the relay by opening its `/health` URL and waiting for `PegParty relay`. Open a playable SweetFox title and select **Direct / VidQueen**.

@@ -9,6 +9,8 @@ export async function startFixture({ host = "127.0.0.1", port = 8710, frameOrigi
     <video data-peg-fixture src="/clip.mp4" controls playsinline preload="auto"></video>
     <div class="controls">
       <button id="toggle">Play / pause</button>
+      <button id="skip">Skip 10 seconds</button>
+      <button id="speed">Toggle 2× speed</button>
       <label>Seek <input id="seek" type="range" min="0" max="85" step="1" value="0"></label>
       <button id="fullscreen">Player fullscreen</button>
       <button id="native-fullscreen">Video-only fullscreen</button>
@@ -42,7 +44,7 @@ export async function startFixture({ host = "127.0.0.1", port = 8710, frameOrigi
     }
     const framed = !isEmbed && url.searchParams.get("mode") === "frame" && frameOrigin;
     const body = framed ?
-      `<div id="fixture-player"><iframe title="Fixture player frame" src="${new URL("/embed/movie/42", frameOrigin)}" allow="autoplay; fullscreen" allowfullscreen></iframe></div>` :
+      `<div id="fixture-player"><iframe title="Fixture player frame" src="${new URL("/embed/movie/42", frameOrigin)}" allow="autoplay; fullscreen" allowfullscreen></iframe></div><button id="frame-fullscreen">Fullscreen iframe</button>` :
       player;
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

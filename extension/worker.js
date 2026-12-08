@@ -29,7 +29,7 @@ function addState(session, state, transit = 0) {
 
 function makeWelcome(session) {
   const { at, ...state } = session.state;
-  if (state.playing) state.position += (performance.now() - at) / 1000;
+  if (state.playing) state.position += (performance.now() - at) / 1000 * (state.rate ?? 1);
   return {
     type: "welcome", room: session.room, state, invite: Peg.makeInvite(session.url, session.room),
     clientId: session.clientId, history: session.history, members: session.members,
@@ -109,8 +109,8 @@ function connect(tabId, session) {
       statuses.set(tabId, { type: "status", phase: "online" });
       session.heartbeat = setInterval(() => {
         if (performance.now() - session.lastResponse > 28_000) connectionLost();
-        else if (!session.probe?.manual) probe(session);
-      }, 10_000);
+        else if (!session.probe || (!session.probe.manual && performance.now() - session.probe.at > 8000)) probe(session);
+      }, 3000);
       return;
     }
     if (!session.online) return;
@@ -120,10 +120,14 @@ function connect(tabId, session) {
       session.lastResponse = performance.now();
       session.probe = null;
       const transit = Math.min(0.4, (performance.now() - sample.at) / 2000);
+      session.transit = transit;
       addState(session, message.state, transit);
       publish(tabId, session, { ...message, manual: sample.manual, transit });
     } else if (["state", "members", "entry"].includes(message.type)) {
-      if (message.type === "state") addState(session, message.state);
+      if (message.type === "state") {
+        message.transit = session.transit || 0;
+        addState(session, message.state, message.transit);
+      }
       if (message.type === "members") session.members = message.members;
       if (message.type === "entry") session.history = [...session.history.slice(-59), message.entry];
       publish(tabId, session, message);
@@ -210,14 +214,16 @@ async function handle(tabId, data) {
     return { ok: true };
   }
   if (!session?.online || session.url !== data.url) return { error: "Party is reconnecting." };
-  if (data.kind === "sync") probe(session, true);
-  else if (data.kind === "name" && typeof data.name === "string" && data.name.trim()) {
+  if (data.kind === "sync") {
+    if (data.manual !== false) probe(session, true);
+    else if (!session.probe) probe(session);
+  } else if (data.kind === "name" && typeof data.name === "string" && data.name.trim()) {
     session.name = data.name.trim().slice(0, 32);
     const { room, url, name, clientId } = session;
     await chrome.storage.session.set({ [key(tabId)]: { room, url, name, clientId } });
     transmit(session, { type: "name", name });
   } else if (data.kind === "action") {
-    transmit(session, { type: "action", action: data.action, position: data.position });
+    transmit(session, { type: "action", action: data.action, position: data.position, rate: data.rate });
   } else if (data.kind === "chat") transmit(session, { type: "chat", text: data.text });
   return { ok: true };
 }

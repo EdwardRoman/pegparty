@@ -11,6 +11,7 @@
   let frameFound = false, framePlayer = false, open = true, lastUrl;
   let host, shadow, layoutObserver, monitoredVideo, queued = false;
   let members = [], history = [];
+  let fullscreenFrame, frameFullscreen = false, observedRoot;
 
   const request = (message, url = pageUrl) =>
     chrome.runtime.sendMessage({ pegRequest: true, url, ...message }).catch(() => ({ error: "Extension connection lost. Reload this tab." }));
@@ -206,6 +207,7 @@
     template.innerHTML = `
       <div class="shell" id="shell">
         <button class="launch" id="launch" aria-controls="panel" aria-expanded="false"><span aria-hidden="true">▶</span>Open PegParty chat</button>
+        <button class="drawer" id="drawer" aria-controls="panel" aria-expanded="false" aria-label="Show chat" hidden><span aria-hidden="true">‹</span></button>
         <button class="start" id="start">Click to start playback</button>
         <section class="panel" id="panel" aria-label="PegParty chat">
           <header><span class="mark" aria-hidden="true">▶</span><div class="heading"><strong>PegParty</strong>
@@ -224,6 +226,11 @@
     }
     node("launch").onclick = () => { open = true; render(); node("close").focus(); };
     node("close").onclick = () => { open = false; render(); node("launch").focus(); };
+    node("drawer").onclick = () => {
+      open = !open;
+      render();
+      if (!open) node("drawer").focus();
+    };
     node("start").onclick = () => media.apply(true, true);
     node("sync").onclick = () => { void request({ kind: "sync" }); };
     node("leave").onclick = () => { clearParty(); void request({ kind: "leave" }); };
@@ -265,8 +272,20 @@
   function render() {
     if (!document.body) return;
     const fullscreen = document.fullscreenElement;
+    if (!isFrame) {
+      const frame = fullscreen instanceof HTMLIFrameElement && pageUrl &&
+        Peg.matchFrame(new URL(pageUrl), new URL(fullscreen.src, location.href)) ? fullscreen : null;
+      if (frame !== fullscreenFrame) {
+        fullscreenFrame?.contentWindow?.postMessage({ pegPartyFullscreen: false }, new URL(fullscreenFrame.src, location.href).origin);
+        fullscreenFrame = frame;
+        frame?.contentWindow?.postMessage({ pegPartyFullscreen: true }, new URL(frame.src, location.href).origin);
+      }
+    }
+    const pinnedPlayer = !isFrame && location.origin === "https://sweetfox.st" &&
+      document.documentElement.classList.contains("kw-pin");
+    const fullscreenChat = !!fullscreen || frameFullscreen || pinnedPlayer;
     const active = phase !== "idle" && !!pageUrl;
-    const showPanel = active && (!isFrame || !!fullscreen);
+    const showPanel = active && (!isFrame || fullscreenChat);
     const showStart = active && media.blocked;
     if ((!showPanel && !showStart) || fullscreen instanceof HTMLVideoElement ||
         fullscreen instanceof HTMLIFrameElement) {
@@ -277,10 +296,19 @@
     const parent = fullscreen || document.body;
     if (host.parentElement !== parent) parent.append(host);
     const rect = parentPlayer()?.getBoundingClientRect();
-    const top = fullscreen || isFrame || innerHeight < 470 ? 12 : Math.max(12, Math.min(155, rect?.top ?? 72));
+    const top = fullscreenChat || isFrame || innerHeight < 470 ? 12 : Math.max(12, Math.min(155, rect?.top ?? 72));
     node("shell").style.setProperty("--peg-top", top + "px");
-    node("panel").hidden = !showPanel || !open;
-    node("launch").hidden = !showPanel || open;
+    node("shell").dataset.fullscreen = String(fullscreenChat);
+    node("shell").dataset.open = String(open);
+    node("panel").hidden = !showPanel || (!fullscreenChat && !open);
+    node("panel").inert = !open;
+    node("close").hidden = fullscreenChat;
+    node("launch").hidden = !showPanel || fullscreenChat || open;
+    const drawer = node("drawer");
+    drawer.hidden = !showPanel || !fullscreenChat;
+    drawer.setAttribute("aria-expanded", String(open));
+    drawer.setAttribute("aria-label", open ? "Hide chat" : "Show chat");
+    drawer.title = open ? "Hide chat" : "Show chat";
     node("launch").setAttribute("aria-expanded", String(open));
     node("start").hidden = !showStart;
     node("status").dataset.online = String(phase === "online");
@@ -336,7 +364,13 @@
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      if (!isFrame) void changeRoute();
+      if (!isFrame) {
+        void changeRoute();
+        if (location.origin === "https://sweetfox.st" && document.documentElement !== observedRoot) {
+          observedRoot = document.documentElement;
+          if (observedRoot) changes.observe(observedRoot, { attributes: true, attributeFilter: ["class"] });
+        }
+      }
       scanPlayer();
       render();
     });
@@ -354,6 +388,12 @@
       if (result?.status?.phase === "reconnecting") receive(result.status);
     }, 18_000);
   } else {
+    window.addEventListener("message", event => {
+      if (event.source !== window.top || !PEG_CONFIG.origins.includes(event.origin) ||
+          typeof event.data?.pegPartyFullscreen !== "boolean") return;
+      frameFullscreen = event.data.pegPartyFullscreen;
+      render();
+    });
     void attachFrame();
     setInterval(() => { void attachFrame(); }, 2600);
   }
@@ -364,8 +404,9 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     queueScan();
-    if (phase === "online") void request({ kind: "sync" });
+    if (phase === "online") void request({ kind: "sync", manual: false });
   });
-  new MutationObserver(queueScan).observe(document, { childList: true, subtree: true });
+  const changes = new MutationObserver(queueScan);
+  changes.observe(document, { childList: true, subtree: true });
   queueScan();
 })();

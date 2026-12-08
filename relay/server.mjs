@@ -26,16 +26,18 @@ function watchUrl(value, fixtureOrigin) {
   }
 }
 
+const validRate = rate => Number.isFinite(rate) && rate >= 0.25 && rate <= 4;
+
 function timeline(input) {
   if (typeof input?.playing !== "boolean" || !Number.isFinite(input.position) ||
       input.position < 0 || input.position > MAX_POSITION) return null;
-  return { playing: input.playing, position: input.position, at: performance.now(), version: 0 };
+  return { playing: input.playing, position: input.position, rate: validRate(input.rate) ? input.rate : 1, at: performance.now(), version: 0 };
 }
 
 function current(room) {
   const state = room.state;
   const elapsed = state.playing ? Math.max(0, performance.now() - state.at) / 1000 : 0;
-  return { playing: state.playing, position: Math.min(MAX_POSITION, state.position + elapsed), version: state.version };
+  return { playing: state.playing, position: Math.min(MAX_POSITION, state.position + elapsed * state.rate), rate: state.rate, version: state.version };
 }
 
 function send(socket, data) {
@@ -147,14 +149,19 @@ export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, all
           state.position = data.position;
           const seconds = Math.floor(state.position);
           activity = "seeked to " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") + ".";
+        } else if (data.action === "rate" && validRate(data.rate) &&
+            Number.isFinite(data.position) && data.position >= 0 && data.position <= MAX_POSITION) {
+          state.rate = data.rate;
+          state.position = data.position;
+          activity = null;
         } else if (["play", "pause"].includes(data.action) && state.playing !== (data.action === "play")) {
           state.playing = data.action === "play";
           activity = state.playing ? "resumed playback." : "paused playback.";
         }
-        if (!activity) return;
+        if (activity === undefined) return;
         room.state = { ...state, at: performance.now(), version: state.version + 1 };
         broadcast(room, { type: "state", action: data.action, actor: member.id, state: current(room) });
-        log(room, { kind: "activity", text: member.name + " " + activity });
+        if (activity) log(room, { kind: "activity", text: member.name + " " + activity });
       }
     });
     socket.on("close", () => {
