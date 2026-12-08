@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to publish, such as v0.1.2
+        description: Version tag to publish, such as v0.1.2
         required: true
         type: string
 
@@ -26,15 +26,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - name: Set the extension version from the release tag
+      - name: Validate the release tag
         run: |
           node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs';
+          import { appendFileSync } from 'node:fs';
 
           const tag = process.env.RELEASE_TAG;
           const match = /^v((?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4}))$/.exec(tag);
@@ -42,11 +42,33 @@ jobs:
             console.error(`Invalid PegParty release tag: ${tag}. Use a version like v0.1.2.`);
             process.exit(1);
           }
+          appendFileSync(process.env.GITHUB_ENV, `RELEASE_VERSION=${match[1]}\n`);
+          JS
+      - name: Resolve the version tag for a manual run
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          ref="refs/tags/$RELEASE_TAG"
+          if git ls-remote --exit-code origin "$ref" > /dev/null; then
+            git fetch --no-tags --depth=1 origin "$ref"
+            git checkout --detach FETCH_HEAD
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then
+              exit "$status"
+            fi
+            echo "CREATE_TAG=true" >> "$GITHUB_ENV"
+            echo "Will tag selected commit $(git rev-parse HEAD) as $RELEASE_TAG after the build passes."
+          fi
+      - name: Set the extension version
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+
           const path = 'extension/manifest.json';
           const manifest = JSON.parse(readFileSync(path, 'utf8'));
-          manifest.version = match[1];
+          manifest.version = process.env.RELEASE_VERSION;
           writeFileSync(path, JSON.stringify(manifest, null, 2) + '\n');
-          console.log(`Building extension version ${manifest.version} from ${tag}`);
+          console.log(`Building extension version ${manifest.version}`);
           JS
       - name: Install relay dependencies
         run: npm ci --omit=dev
@@ -62,6 +84,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [[ "${CREATE_TAG:-}" == true ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" --silent \
+              -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$(git rev-parse HEAD)"
+          fi
           gh release create "$RELEASE_TAG" \
             "dist/PegParty-${RELEASE_TAG}-Render-Extension.zip" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \

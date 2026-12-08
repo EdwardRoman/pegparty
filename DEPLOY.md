@@ -92,6 +92,6 @@ git push origin v0.1.2
 
 Watch the run under **Actions → Release PegParty**. When it finishes, open **Releases** and find the versioned extension ZIP under **Assets**.
 
-### Retry a tag that already exists
+### Publish or retry from the GitHub website
 
-Once the updated workflow is on the default branch, open **Actions → Release PegParty → Run workflow** and select that branch. Enter the original tag, including the `v`, and click **Run workflow**. This builds the code at the existing tag using the updated workflow. If the original tag points to a commit that lacks your intended changes, tag the intended commit with a new version. [GitHub’s guide to manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+Open **Actions → Release PegParty → Run workflow**, choose `main`, enter a version such as `v0.1.2`, and click **Run workflow**. For a new version, the workflow builds the selected branch's commit and creates the tag after the tests and build pass. If the tag already exists, it builds that tagged commit. Tags stay where they are. If an existing tag points to a commit that lacks your intended changes, use a new version. [GitHub’s guide to manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
