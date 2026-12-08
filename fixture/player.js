@@ -1,3 +1,10 @@
+// Model the player shortcut listener, which observes keys in the capture phase.
+window.addEventListener("keydown", event => {
+  if (document.fullscreenElement && [" ", "k", "f", "ArrowLeft"].includes(event.key)) {
+    document.body.dataset.shortcut = event.key;
+  }
+}, true);
+
 let video = document.querySelector("video");
 if (video) {
   const byId = id => document.getElementById(id);

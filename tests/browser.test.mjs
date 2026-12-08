@@ -63,6 +63,11 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
     await rm(root, { recursive: true, force: true });
   });
   if (!server.listening) await once(server, "listening");
+  let firstAttemptRejected = false;
+  server.prependOnceListener("upgrade", (req, socket) => {
+    firstAttemptRejected = true;
+    socket.destroy();
+  });
   const extension = join(root, "unpacked");
   execFileSync(process.execPath, ["scripts/build.mjs", "--fixture", origin, "--fixture-frame", frameOrigin,
     "--relay", "ws://127.0.0.1:" + server.address().port + "/party", "--out", extension]);
@@ -79,6 +84,18 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
       ],
     });
     contexts.push(context);
+    await context.route("https://api.github.com/repos/EdwardRoman/pegparty/releases/latest", route => route.fulfill({
+      json: { tag_name: "v1.0.0" },
+      headers: { "Access-Control-Allow-Origin": "*" },
+    }));
+    await context.addInitScript(() => {
+      window.pegNotesPlayed = 0;
+      const oscillator = AudioContext.prototype.createOscillator;
+      AudioContext.prototype.createOscillator = function () {
+        window.pegNotesPlayed++;
+        return oscillator.call(this);
+      };
+    });
     context.setDefaultTimeout(10_000);
     context.on("page", page => page.on("pageerror", error => errors.push(error.message)));
     const page = context.pages()[0];
@@ -100,6 +117,14 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
     await scope.getByRole("button", { name: "Play / pause" }).click();
     const popup = await alice.harness.popup();
     if (framed) await until(async () => await popup.locator("#hint").innerText() === "", "Player frame did not attach");
+    await popup.locator("#version").getByText(/^Version /).waitFor();
+    await popup.getByText("Version 1.0.0 is available.").waitFor();
+    assert.equal(await popup.getByRole("link", { name: /View release/ }).getAttribute("href"),
+      "https://github.com/EdwardRoman/pegparty/releases/latest");
+    await popup.getByRole("combobox", { name: "Name color" }).selectOption("mint");
+    await popup.getByRole("combobox", { name: "Avatar" }).selectOption("fox");
+    await popup.getByRole("button", { name: "Save profile" }).click();
+    await popup.getByText("Profile saved.").waitFor();
     await popup.getByRole("button", { name: "Create Party" }).click();
     await popup.getByText("Connected", { exact: true }).waitFor();
     await connected(a);
@@ -114,6 +139,7 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   }
 
   const invite = await create(origin + "/watch");
+  assert.equal(firstAttemptRejected, true);
   await b.goto(invite);
   await connected(b);
   assert.equal(b.url(), origin + "/watch");
@@ -124,6 +150,7 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await pane(a).getByText("2 members").click();
   await pane(a).getByText("Alice (you)", { exact: true }).waitFor();
   await pane(a).getByText("Bob", { exact: true }).waitFor();
+  await wait(a, () => window.pegNotesPlayed >= 2);
 
   await b.getByRole("button", { name: "Play / pause" }).click();
   await playing(a, false);
@@ -137,6 +164,10 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await playing(b, true);
   await post(a, "Hi from Alice");
   await pane(b).getByText("Hi from Alice", { exact: true }).waitFor();
+  const styled = pane(b).locator(".chat").filter({ hasText: "Hi from Alice" });
+  assert.equal(await styled.locator(".avatar").textContent(), "🦊");
+  assert.equal(await styled.locator(".profile-name").evaluate(el => getComputedStyle(el).color), "rgb(160, 232, 197)");
+  await wait(b, () => window.pegNotesPlayed >= 2);
   await post(b, "<b>Hi from Bob</b>");
   await pane(a).getByText("<b>Hi from Bob</b>", { exact: true }).waitFor();
   assert.equal(await activity(a).filter({ hasText: "paused playback." }).count(), 1);
@@ -159,8 +190,18 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await wait(b, () => document.fullscreenElement?.id === "fixture-player");
   await pane(b).getByText("Connected", { exact: true }).waitFor();
   await toggleDrawer(b);
-  await post(b, "Chat in fullscreen");
+  const messageField = pane(b).getByRole("textbox", { name: "Message" });
+  await messageField.pressSequentially("Chat in fullscreen");
+  await messageField.press("ArrowLeft");
+  assert.equal(await messageField.inputValue(), "Chat in fullscreen");
+  assert.equal(await b.locator("body").getAttribute("data-shortcut"), null);
+  await messageField.press("Enter");
   await pane(a).getByText("Chat in fullscreen", { exact: true }).waitFor();
+  await b.getByRole("button", { name: "Hide chat" }).click();
+  await post(a, "Fullscreen overlay");
+  await shadow(b).locator("#toasts").getByText("Fullscreen overlay").waitFor();
+  await b.getByRole("button", { name: "Show chat" }).click();
+  await shadow(b).locator("#toasts").waitFor({ state: "hidden" });
   await b.evaluate(() => document.exitFullscreen());
   await b.getByRole("button", { name: "Video-only fullscreen" }).click();
   await wait(b, () => document.fullscreenElement?.tagName === "VIDEO" && !document.querySelector("#pegparty-root"));
@@ -205,7 +246,9 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await position(b, pausedAt);
   await b.getByRole("button", { name: "Resync" }).click();
   await position(b, pausedAt);
+  const notesBeforeLeave = await a.evaluate(() => window.pegNotesPlayed);
   await b.getByRole("button", { name: "Leave", exact: true }).click();
+  await wait(a, notes => window.pegNotesPlayed > notes, notesBeforeLeave);
   await pane(a).getByText("1 member", { exact: true }).waitFor();
   await pane(b).waitFor({ state: "hidden" });
   await a.getByRole("button", { name: "Leave", exact: true }).click();
@@ -225,7 +268,11 @@ test("two independent Chromium profiles synchronize native media, chat, reconnec
   await bf.getByRole("button", { name: "Player fullscreen", exact: true }).click();
   await pane(bf).getByText("Connected", { exact: true }).waitFor();
   await toggleDrawer(bf);
-  await post(bf, "Chat inside the player frame");
+  const framedMessage = pane(bf).getByRole("textbox", { name: "Message" });
+  await framedMessage.pressSequentially("Chat inside the player frame");
+  await framedMessage.press("ArrowLeft");
+  assert.equal(await bf.locator("body").getAttribute("data-shortcut"), null);
+  await framedMessage.press("Enter");
   await pane(a).getByText("Chat inside the player frame", { exact: true }).waitFor();
   await b.evaluate(() => document.exitFullscreen());
   await b.getByRole("button", { name: "Fullscreen iframe" }).click();

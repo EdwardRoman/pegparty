@@ -5,7 +5,7 @@ import WS from "ws";
 
 const extensionId = "ab".repeat(16);
 const extensionOrigin = "chrome-extension://" + extensionId;
-const requestFiles = ["config.js", "common.js", "panel-style.js", "media.js", "watch.js"];
+const requestFiles = ["config.js", "common.js", "profile.js", "panel-style.js", "media.js", "watch.js"];
 
 function signal() {
   const listeners = [];
@@ -15,7 +15,7 @@ function signal() {
 function storage(data = {}) {
   return {
     data,
-    get: async key => key === null ? { ...data } : { [key]: data[key] },
+    get: async key => key === null ? { ...data } : Object.fromEntries([key].flat().map(name => [name, data[name]])),
     set: async items => { Object.assign(data, items); },
     remove: async key => { delete data[key]; },
   };
@@ -67,14 +67,17 @@ export async function chromeHarness(context, watch, build, origin, defaultName) 
   };
   const worker = {
     chrome: { tabs, storage: { local: storageLocal, session: storageSession }, runtime: { onMessage: runtimeMessages } },
-    URL, URLSearchParams, performance, crypto, setTimeout, clearTimeout, setInterval, clearInterval,
+    URL, URLSearchParams, performance, crypto, fetch, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval,
     WebSocket: class extends WS {
-      constructor(url) { super(url, { origin: extensionOrigin }); }
+      constructor(url) {
+        super(url, { origin: extensionOrigin });
+        this.on("error", () => {});
+      }
       static OPEN = WS.OPEN;
     },
   };
   const sandbox = vm.createContext(worker);
-  const allFiles = [...requestFiles, "worker.js", "popup.html", "popup.js", "popup.css"];
+  const allFiles = [...requestFiles, "worker.js", "popup.html", "popup.js", "popup.css", "manifest.json"];
   const sources = Object.fromEntries(await Promise.all(allFiles.map(async file => [file, await readFile(join(build, file), "utf8")])));
   worker.importScripts = (...files) => {
     for (const file of files) vm.runInContext(sources[file], sandbox, { filename: file });
@@ -99,6 +102,7 @@ export async function chromeHarness(context, watch, build, origin, defaultName) 
 
   async function dispatch({ page, frame }, op, ...args) {
     if (page === watch) {
+      if (op === "get") return storageLocal.get(...args);
       const info = register(frame);
       if (op === "poll") {
         info.documentId = args[0];
@@ -123,7 +127,7 @@ export async function chromeHarness(context, watch, build, origin, defaultName) 
     const req = route.request();
     const frame = req.frame();
     const { op, args } = req.postDataJSON();
-    const body = await dispatch({ page: frame.page(), frame }, op, ...args);
+    const body = await dispatch({ page: frame.page(), frame }, op, ...args).catch(() => null);
     await route.fulfill({ contentType: "application/json", body: JSON.stringify(body ?? null) });
   });
 
@@ -147,7 +151,7 @@ export async function chromeHarness(context, watch, build, origin, defaultName) 
       }
     }, 30);
     window.chrome.runtime = {
-      id, sendMessage: data => pegCall("runtime", data, location.href, documentId),
+      id, getManifest: () => ({ version: ${JSON.stringify(JSON.parse(sources["manifest.json"]).version)} }), sendMessage: data => pegCall("runtime", data, location.href, documentId),
       onMessage: { addListener: fn => listeners.push(fn) }
     };
     window.chrome.storage = { local: { get: key => pegCall("get", key), set: items => pegCall("set", items) } };
@@ -156,7 +160,7 @@ export async function chromeHarness(context, watch, build, origin, defaultName) 
   await context.addInitScript({ content: init + "\n" + requestFiles.map(file => sources[file]).join("\n") });
   await context.route(origin + "/__popup/*", route => {
     const name = new URL(route.request().url()).pathname.split("/").pop();
-    const types = { "popup.html": "text/html", "popup.js": "text/javascript", "popup.css": "text/css" };
+    const types = { "profile.js": "text/javascript", "popup.html": "text/html", "popup.js": "text/javascript", "popup.css": "text/css" };
     if (!types[name]) return route.fulfill({ status: 404 });
     return route.fulfill({ contentType: types[name], body: sources[name] });
   });

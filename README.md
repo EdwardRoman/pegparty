@@ -46,6 +46,14 @@ Anyone with the invite and a matching relay can join. Share invitations and rela
 3. Take turns playing, pausing, and skipping with the player controls. If your relay is on 0.1.1 or later, try holding to fast-forward, then releasing to return the party to normal speed. Expand the member list and exchange a chat message in each direction. Use the arrow on the right edge in player fullscreen to slide chat out and back in.
 4. Briefly disconnect the guest’s network while the host stays connected. Change playback on the host. Restore the guest’s connection and check that the shared state returns. **Resync** requests a fresh position and playback state. Use **Leave** to leave explicitly.
 
+## Chat profiles and updates
+
+Open the extension menu to choose a display name, name color, and avatar. Click **Save profile** to share your appearance. The menu also shows the installed version and links to GitHub when a newer release is available.
+
+When you hide the drawer in player fullscreen, new messages briefly appear over the video. The chat input keeps typing and editing shortcuts away from the player. **Alert sounds** can be turned off in the extension menu. The browser may require a click in the watch tab before audio alerts can play.
+
+When Render is waking up, PegParty retries the first connection automatically for up to about 90 seconds. Keep the watch tab open during that time.
+
 ## Exercise the local fixture
 
 The fixture is a generated 90-second video with sound. It can run as a main-page video or in a cross-origin iframe. The browsers must run on the same computer for this loopback test.

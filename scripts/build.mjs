@@ -35,18 +35,23 @@ const matchPatterns = list => [...new Set(list.map(origin => {
     const url = new URL(origin);
     return url.protocol + "//" + url.hostname + "/*";
 }))];
-const files = ["config.js", "common.js", "panel-style.js", "media.js", "watch.js"];
+const files = ["config.js", "common.js", "profile.js", "panel-style.js", "media.js", "watch.js"];
 manifest.content_scripts = [
   { matches: matchPatterns(origins), js: files, run_at: "document_start" },
   { matches: matchPatterns(frameOrigins).map(pattern => pattern.replace(/\*$/, "embed/*")), js: files, run_at: "document_start", all_frames: true },
 ];
+const health = new URL("/health", relay);
+health.protocol = relay.protocol === "wss:" ? "https:" : "http:";
+manifest.host_permissions = [...new Set([
+  "https://api.github.com/*", health.protocol + "//" + health.hostname + "/*",
+])];
 manifest.content_security_policy = {
-  extension_pages: "script-src 'self'; object-src 'self'; connect-src " + relay.origin + ";",
+  extension_pages: "script-src 'self'; object-src 'self'; connect-src " + [relay.origin, health.origin, "https://api.github.com"].join(" ") + ";",
 };
 const out = resolve(values.out);
 await mkdir(out, { recursive: true });
 await cp(new URL("../extension/", import.meta.url), out, { recursive: true });
 await writeFile(resolve(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 await writeFile(resolve(out, "config.js"),
-  "globalThis.PEG_CONFIG = " + JSON.stringify({ relay: relay.href, origins, frameOrigins }) + ";\n");
+  "globalThis.PEG_CONFIG = " + JSON.stringify({ relay: relay.href, health: health.href, origins, frameOrigins }) + ";\n");
 console.log("Load unpacked from " + out);

@@ -1,4 +1,4 @@
-importScripts("config.js", "common.js");
+importScripts("config.js", "common.js", "profile.js");
 
 const sessions = new Map();
 const key = tabId => "party:" + tabId;
@@ -70,18 +70,37 @@ function probe(session, manual = false) {
   transmit(session, { type: "sync", nonce });
 }
 
+function remember(tabId, session) {
+  const { room, url, name, color, avatar, clientId, initialState, startupAt } = session;
+  return chrome.storage.session.set({ [key(tabId)]: { room, url, name, color, avatar, clientId, initialState, startupAt } });
+}
+
+function withSampleDeadline(tabId, frame) {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve(frame.sample), 550);
+    chrome.tabs.sendMessage(tabId, { pegSample: true }, { documentId: frame.documentId })
+      .then(sample => resolve(sample || frame.sample), () => resolve(frame.sample))
+      .finally(() => clearTimeout(timer));
+  });
+}
+
 function connect(tabId, session) {
   if (session.socket) return;
-  publish(tabId, session, { type: "status", phase: session.attempt ? "reconnecting" : "connecting" });
+  publish(tabId, session, {
+    type: "status", phase: session.attempt ? "reconnecting" : "connecting",
+    detail: session.attempt && session.startupAt ? "Waking the relay. The party will start automatically." : "",
+  });
   const ws = new WebSocket(PEG_CONFIG.relay);
   session.socket = ws;
   session.online = false;
-  session.deadline = setTimeout(connectionLost, 8000);
+  session.deadline = setTimeout(connectionLost, 12_000);
 
   ws.onopen = () => {
     if (session.socket !== ws || sessions.get(tabId) !== session) return;
-    const { room, url, name, clientId, initialState } = session;
-    transmit(session, { type: room ? "join" : "create", room, url, name, clientId, state: initialState });
+    clearTimeout(session.deadline);
+    session.deadline = setTimeout(connectionLost, 8000);
+    const { room, url, name, color, avatar, clientId, initialState } = session;
+    transmit(session, { type: room ? "join" : "create", room, url, name, color, avatar, clientId, state: initialState });
   };
 
   ws.onmessage = ({ data }) => {
@@ -100,8 +119,8 @@ function connect(tabId, session) {
       session.attempt = 0;
       session.online = true;
       session.lastResponse = performance.now();
-      const { room, url, name, clientId } = session;
-      chrome.storage.session.set({ [key(tabId)]: { room, url, name, clientId } }).catch(() => {});
+      session.startupAt = null;
+      remember(tabId, session).catch(() => {});
       addState(session, message.state);
       session.members = message.members;
       session.history = message.history;
@@ -144,14 +163,25 @@ function connect(tabId, session) {
     session.online = false;
     clearTimeout(session.deadline);
     clearInterval(session.heartbeat);
-    if (!session.room || event?.code === 1008 || event?.code === 4001) {
+    const startupExpired = session.startupAt && Date.now() - session.startupAt >= 90_000;
+    if (startupExpired || event?.code === 1008 || event?.code === 4001) {
       detach(tabId, session);
       chrome.storage.session.remove(key(tabId)).catch(() => {});
-      publish(tabId, session, { type: "status", phase: "error", detail: "Connection closed. Check the relay and try again." });
+      const detail = startupExpired
+        ? (session.room ? "The relay did not respond. Open the party invite again." : "The relay did not respond. Try Create Party again.")
+        : "Connection closed. Check the relay and try again.";
+      publish(tabId, session, { type: "status", phase: "error", detail });
       return;
     }
+    if (session.startupAt && !session.warming) {
+      session.warming = true;
+      fetch(PEG_CONFIG.health, { cache: "no-store", signal: AbortSignal.timeout(50_000) }).catch(() => {});
+    }
     session.attempt++;
-    publish(tabId, session, { type: "status", phase: "reconnecting" });
+    publish(tabId, session, {
+      type: "status", phase: "reconnecting",
+      detail: session.startupAt ? "Waking the relay. The party will start automatically." : "",
+    });
     session.retry = setTimeout(() => connect(tabId, session),
       Math.min(8000, 650 * 2 ** Math.min(session.attempt - 1, 4)) + Math.random() * 250);
   }
@@ -184,7 +214,7 @@ async function handle(tabId, data) {
     if (session?.online && !data.quiet) probe(session, true);
     return {
       status: session ? statuses.get(tabId) : undefined,
-      welcome: session?.online && !data.quiet ? makeWelcome(session) : undefined,
+      welcome: session?.online && (!data.quiet || data.needWelcome) ? makeWelcome(session) : undefined,
       frame: { found: frame?.pageUrl === data.url, hasPlayer: frame?.pageUrl === data.url && !!frame.sample },
       invite: session?.room ? Peg.makeInvite(session.url, session.room) : undefined,
       clientId: session?.clientId,
@@ -196,32 +226,39 @@ async function handle(tabId, data) {
       return { ok: true };
     }
     await remove(tabId);
-    const { displayName } = await chrome.storage.local.get("displayName");
+    const { displayName, nameColor, avatar } = await chrome.storage.local.get(["displayName", "nameColor", "avatar"]);
     pages.set(tabId, data.url);
     const frame = frames.get(tabId);
     let initialState = data.initialState;
     if (data.kind === "create" && frame?.pageUrl === data.url) {
-      const sample = await chrome.tabs.sendMessage(tabId, { pegSample: true }, { documentId: frame.documentId }).catch(() => null);
+      const sample = await withSampleDeadline(tabId, frame);
       if (sample) initialState = sample;
     }
-    start(tabId, {
+    const startData = {
       url: data.url,
       name: displayName || "Viewer " + crypto.randomUUID().slice(0, 4).toUpperCase(),
       room: data.kind === "join" ? data.room : null,
+      ...PegProfile.appearance({ color: nameColor, avatar }),
       initialState,
+      startupAt: Date.now(),
       clientId: crypto.randomUUID(),
-    });
+    };
+    await remember(tabId, startData);
+    start(tabId, startData);
+    return { ok: true };
+  }
+  if (data.kind === "name" && session?.url === data.url && typeof data.name === "string") {
+    session.name = data.name.trim().slice(0, 32) || session.name;
+    Object.assign(session, PegProfile.appearance(data));
+    await remember(tabId, session);
+    const { name, color, avatar } = session;
+    if (session.online) transmit(session, { type: "name", name, color, avatar });
     return { ok: true };
   }
   if (!session?.online || session.url !== data.url) return { error: "Party is reconnecting." };
   if (data.kind === "sync") {
     if (data.manual !== false) probe(session, true);
     else if (!session.probe) probe(session);
-  } else if (data.kind === "name" && typeof data.name === "string" && data.name.trim()) {
-    session.name = data.name.trim().slice(0, 32);
-    const { room, url, name, clientId } = session;
-    await chrome.storage.session.set({ [key(tabId)]: { room, url, name, clientId } });
-    transmit(session, { type: "name", name });
   } else if (data.kind === "action") {
     transmit(session, { type: "action", action: data.action, position: data.position, rate: data.rate });
   } else if (data.kind === "chat") transmit(session, { type: "chat", text: data.text });

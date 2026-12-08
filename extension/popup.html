@@ -7,12 +7,21 @@
 <body>
 <header>
   <span class="mark" aria-hidden="true">▶</span>
-  <div><h1>PegParty</h1><p>Watch SweetFox together</p></div>
+  <div><h1>PegParty</h1><p id="version"></p></div>
 </header>
 <main>
+  <aside id="update" class="update" hidden><span id="update-note"></span> <a href="https://github.com/EdwardRoman/pegparty/releases/latest" target="_blank" rel="noopener">View release on GitHub ↗</a></aside>
   <div class="status"><span id="dot" aria-hidden="true"></span><span id="status" role="status">Checking this tab…</span></div>
-  <label for="name">Display name</label>
-  <form id="name-form"><input id="name" maxlength="32" placeholder="Choose a name" autocomplete="off"><button type="submit">Save</button></form>
+  <form id="name-form">
+    <label for="name">Display name</label>
+    <input id="name" maxlength="32" placeholder="Choose a name" autocomplete="off">
+    <div class="appearance">
+      <label>Name color <select id="color"></select></label>
+      <label>Avatar <select id="avatar"></select></label>
+    </div>
+    <div class="profile-preview"><span id="preview-icon" aria-hidden="true"></span><strong id="preview-name"></strong></div>
+    <div class="preferences"><label><input type="checkbox" id="sounds" checked> Alert sounds</label><button type="submit">Save profile</button></div>
+  </form>
   <p class="hint" id="hint"></p>
   <button class="primary" id="create" hidden>Create Party</button>
   <section id="active" hidden aria-label="Party controls">
@@ -22,6 +31,7 @@
   </section>
   <p class="feedback" id="feedback" role="status"></p>
 </main>
+<script src="profile.js"></script>
 <script type="module" src="popup.js"></script>
 </body>
 </html>

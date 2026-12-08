@@ -16,9 +16,8 @@ test("relay authorizes invite routes and orders state for three viewers", { time
   const endpoint = "ws://127.0.0.1:" + server.address().port + "/party";
   const url = "https://sweetfox.st/#watch/tv/1399?s=1&e=1";
 
-  async function viewer(name) {
+  async function viewer(name, clientId = randomUUID()) {
     const socket = new WebSocket(endpoint, { origin: "chrome-extension://" + "a".repeat(32) });
-    const clientId = randomUUID();
     const inbox = [];
     socket.on("message", raw => inbox.push(JSON.parse(raw)));
     await once(socket, "open");
@@ -41,10 +40,17 @@ test("relay authorizes invite routes and orders state for three viewers", { time
   assert.equal(reply.statusCode, 403);
   web.terminate();
 
-  const host = await viewer("Host");
-  host.send({ type: "create", state: { playing: false, position: 8 } });
-  const welcome = await host.receive("welcome");
+  const hostId = randomUUID();
+  const firstHost = await viewer("Host", hostId);
+  firstHost.send({ type: "create", state: { playing: false, position: 8 } });
+  const welcome = await firstHost.receive("welcome");
   assert.match(welcome.room, /^[A-Za-z0-9_-]{32}$/);
+
+  const host = await viewer("Host", hostId);
+  host.send({ type: "create", state: { playing: false, position: 11 } });
+  const recovered = await host.receive("welcome");
+  assert.equal(recovered.room, welcome.room);
+  assert.equal(recovered.state.position, 8);
 
   const wrongEpisode = await viewer("Wrong episode");
   wrongEpisode.send({ type: "join", room: welcome.room, url: url.replace("e=1", "e=2") });
@@ -59,7 +65,7 @@ test("relay authorizes invite routes and orders state for three viewers", { time
   assert.equal((await host.receive("state")).state.version, 2);
 
   const third = await viewer("Third");
-  third.send({ type: "join", room: welcome.room });
+  third.send({ type: "join", room: welcome.room, color: "lilac", avatar: "owl" });
   const joined = await third.receive("welcome");
   assert.equal(joined.state.playing, true);
   assert.equal(joined.state.version, 2);
@@ -70,5 +76,7 @@ test("relay authorizes invite routes and orders state for three viewers", { time
   for (const viewer of [host, second]) {
     const message = await viewer.receive("entry", message => message.entry.kind === "chat");
     assert.equal(message.entry.text, "<b>Hello.</b>");
+    assert.equal(message.entry.color, "lilac");
+    assert.equal(message.entry.avatar, "owl");
   }
 });

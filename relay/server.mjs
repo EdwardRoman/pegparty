@@ -1,3 +1,4 @@
+import "../extension/profile.js";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -54,7 +55,7 @@ function broadcast(room, data) {
 }
 
 function roster(room) {
-  return [...room.members.values()].map(({ id, name }) => ({ id, name }));
+  return [...room.members.values()].map(({ id, name, color, avatar }) => ({ id, name, color, avatar }));
 }
 
 function log(room, entry) {
@@ -66,6 +67,7 @@ function log(room, entry) {
 
 export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, allowedOrigins } = {}) {
   const rooms = new Map();
+  const createRequests = new Map();
   const origins = allowedOrigins ? new Set(allowedOrigins.split(",").map(value => value.trim())) : null;
   const server = createServer((req, res) => {
     res.writeHead(req.url === "/health" ? 200 : 404, { "Content-Type": "text/plain" });
@@ -109,11 +111,17 @@ export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, all
           return reject("This video link is unsupported by the relay.");
         }
         if (data.type === "create") {
-          const state = timeline(data.state);
-          if (!state || rooms.size >= ROOM_LIMIT) return reject("Could not create a party.");
-          const id = randomBytes(24).toString("base64url");
-          room = { id, url: data.url, members: new Map(), state, history: [], messageId: 0 };
-          rooms.set(id, room);
+          room = createRequests.get(data.clientId);
+          if (room && room.url !== data.url) return reject("This party belongs to another video.");
+          if (room?.members.size >= MEMBER_LIMIT && !room.members.has(data.clientId)) return reject("This party is full.");
+          if (!room) {
+            const state = timeline(data.state);
+            if (!state || rooms.size >= ROOM_LIMIT) return reject("Could not create a party.");
+            const id = randomBytes(24).toString("base64url");
+            room = { id, creator: data.clientId, url: data.url, members: new Map(), state, history: [], messageId: 0 };
+            rooms.set(id, room);
+            createRequests.set(data.clientId, room);
+          }
         } else {
           room = typeof data.room === "string" && ID.test(data.room) ? rooms.get(data.room) : undefined;
           if (!room || room.url !== data.url) return reject("This invite has expired or does not match this video.");
@@ -121,11 +129,11 @@ export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, all
         }
         clearTimeout(handshake);
         const previous = room.members.get(data.clientId);
-        member = { socket, id: data.clientId, name: clean(data.name, 32) || "Guest" };
+        member = { socket, id: data.clientId, name: clean(data.name, 32) || "Guest", ...PegProfile.appearance(data) };
         room.members.set(member.id, member);
         previous?.socket.close(4001, "Replaced connection");
         send(socket, { type: "welcome", room: room.id, state: current(room), members: roster(room), history: room.history });
-        if (!previous) log(room, { kind: "activity", text: member.name + " joined." });
+        if (!previous) log(room, { kind: "activity", event: "join", author: member.id, text: member.name + " joined." });
         broadcast(room, { type: "members", members: roster(room) });
         return;
       }
@@ -135,11 +143,12 @@ export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, all
         send(socket, { type: "snapshot", state: current(room), nonce: data.nonce });
       } else if (data.type === "chat") {
         const text = clean(data.text, 500);
-        if (text) log(room, { kind: "chat", name: member.name, text });
+        if (text) log(room, { kind: "chat", author: member.id, name: member.name, ...PegProfile.appearance(member), text });
       } else if (data.type === "name") {
-        const name = clean(data.name, 32);
-        if (!name || name === member.name) return;
-        member.name = name;
+        const name = clean(data.name, 32) || member.name;
+        const appearance = PegProfile.appearance(data);
+        if (name === member.name && appearance.color === member.color && appearance.avatar === member.avatar) return;
+        Object.assign(member, { name, ...appearance });
         broadcast(room, { type: "members", members: roster(room) });
       } else if (data.type === "action") {
         const state = current(room);
@@ -169,14 +178,17 @@ export function startRelay({ port = 8787, host = "127.0.0.1", fixtureOrigin, all
       if (!member || room.members.get(member.id) !== member) return;
       room.members.delete(member.id);
       if (!room.members.size) room.emptySince = Date.now();
-      log(room, { kind: "activity", text: member.name + " left." });
+      log(room, { kind: "activity", event: "leave", author: member.id, text: member.name + " left." });
       broadcast(room, { type: "members", members: roster(room) });
     });
   });
 
   const interval = setInterval(() => {
     for (const [id, room] of rooms) {
-      if (!room.members.size && Date.now() - room.emptySince > EMPTY_TTL) rooms.delete(id);
+      if (!room.members.size && Date.now() - room.emptySince > EMPTY_TTL) {
+        rooms.delete(id);
+        createRequests.delete(room.creator);
+      }
     }
     for (const socket of wss.clients) {
       if (!socket.alive) socket.terminate();

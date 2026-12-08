@@ -12,6 +12,7 @@
   let host, shadow, layoutObserver, monitoredVideo, queued = false;
   let members = [], history = [];
   let fullscreenFrame, frameFullscreen = false, observedRoot;
+  let audio, lastDing = -Infinity;
 
   const request = (message, url = pageUrl) =>
     chrome.runtime.sendMessage({ pegRequest: true, url, ...message }).catch(() => ({ error: "Extension connection lost. Reload this tab." }));
@@ -32,6 +33,7 @@
     members = [];
     history = [];
     if (shadow) {
+      node("toasts").replaceChildren();
       fillLog();
       drawMembers();
       node("message").value = "";
@@ -48,6 +50,7 @@
       if (phase !== "online") media.disconnect(phase === "error");
       if (phase === "error") invite = "";
     } else if (event.type === "welcome") {
+      if (detail && shadow) setFeedback("");
       phase = "online";
       detail = "";
       invite = event.invite;
@@ -63,6 +66,7 @@
       if (history.at(-1)?.id >= event.entry.id) return;
       history = [...history.slice(-59), event.entry];
       addEntry(event.entry);
+      notifyChat(event.entry);
     } else if (event.type === "members") {
       members = event.members;
       drawMembers();
@@ -149,22 +153,83 @@
   }
 
   const node = id => shadow?.getElementById(id);
-  function addEntry(entry) {
-    if (!shadow) return;
-    const log = node("log");
-    const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-    node("empty")?.remove();
+  function profileName(profile, suffix = "") {
+    const avatar = document.createElement("span");
+    avatar.className = "avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = PegProfile.icon(profile);
+    const label = document.createElement("span");
+    label.className = "profile-name";
+    label.style.color = PegProfile.colors[PegProfile.appearance(profile).color];
+    const text = document.createElement("span");
+    text.textContent = profile.name + suffix;
+    label.append(avatar, text);
+    return label;
+  }
+
+  function entryElement(entry) {
     const item = document.createElement("div");
-    item.className = entry.kind;
+    item.className = entry.kind === "chat" ? "chat" : "activity";
     if (entry.kind === "chat") {
       const label = document.createElement("strong");
-      label.textContent = entry.name;
+      label.append(profileName(entry));
       item.append(label);
     }
     const body = document.createElement("span");
     body.textContent = entry.text;
     item.append(body);
-    log.append(item);
+    return item;
+  }
+
+  function notifyChat(entry) {
+    const ownName = members.find(member => member.id === clientId)?.name;
+    const own = entry.author ? entry.author === clientId :
+      !!ownName && (entry.name === ownName || entry.text === ownName + " joined." || entry.text === ownName + " left.");
+    if (own) return;
+    const i = node("toasts");
+    if (entry.kind === "chat" && i && !i.hidden && host.isConnected) {
+      const toast = entryElement(entry);
+      i.append(toast);
+      while (i.children.length > 3) i.firstElementChild.remove();
+      setTimeout(() => toast.remove(), 6500);
+    }
+    if (!isFrame && (entry.kind === "chat" || ["join", "leave"].includes(entry.event) ||
+      (!entry.event && / (?:joined|left)\.$/.test(entry.text)))) {
+      void ding().catch(() => {});
+    }
+  }
+
+  async function ding() {
+    const now = performance.now();
+    const { soundEnabled } = await chrome.storage.local.get("soundEnabled");
+    if (soundEnabled === false || phase !== "online" || now - lastDing < 240 ||
+        (!audio && !navigator.userActivation.hasBeenActive)) return;
+    audio ||= new AudioContext();
+    if (audio.state !== "running") {
+      await audio.resume();
+      if (performance.now() - now > 1000 || phase !== "online" || now - lastDing < 240) return;
+    }
+    lastDing = now;
+    for (const [frequency, offset] of [[784, 0], [1175, 0.055]]) {
+      const at = audio.currentTime + offset;
+      const note = audio.createOscillator();
+      const volume = audio.createGain();
+      note.frequency.value = frequency;
+      volume.gain.setValueAtTime(0, at);
+      volume.gain.linearRampToValueAtTime(0.06, at + 0.012);
+      volume.gain.exponentialRampToValueAtTime(0.001, at + 0.18);
+      note.connect(volume).connect(audio.destination);
+      note.start(at);
+      note.stop(at + 0.19);
+    }
+  }
+
+  function addEntry(entry) {
+    if (!shadow) return;
+    const log = node("log");
+    const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+    node("empty")?.remove();
+    log.append(entryElement(entry));
     while (log.children.length > 60) log.firstElementChild.remove();
     if (stick) log.scrollTop = log.scrollHeight;
   }
@@ -189,7 +254,7 @@
     const list = members.map(member => {
       const element = document.createElement("span");
       element.className = "member";
-      element.textContent = member.name + (member.id === clientId ? " (you)" : "");
+      element.append(profileName(member, member.id === clientId ? " (you)" : ""));
       return element;
     });
     node("members").replaceChildren(...list);
@@ -219,9 +284,10 @@
           <p id="feedback" class="feedback" role="status" hidden></p>
           <div class="controls"><button id="copy">Copy invite</button><button id="sync">Resync</button><button class="leave" id="leave">Leave</button></div>
         </section>
-      </div>`;
+      </div>
+      <div class="toast-stack" id="toasts" aria-hidden="true" hidden></div>`;
     shadow.append(template.content.cloneNode(true));
-    for (const type of ["keydown", "keyup", "pointerdown", "click", "dblclick"]) {
+    for (const type of ["pointerdown", "click", "dblclick"]) {
       shadow.addEventListener(type, event => event.stopPropagation());
     }
     node("launch").onclick = () => { open = true; render(); node("close").focus(); };
@@ -302,6 +368,9 @@
     node("shell").dataset.open = String(open);
     node("panel").hidden = !showPanel || (!fullscreenChat && !open);
     node("panel").inert = !open;
+    const toasts = node("toasts");
+    toasts.hidden = !showPanel || !fullscreenChat || open;
+    if (toasts.hidden && toasts.firstChild) toasts.replaceChildren();
     node("close").hidden = fullscreenChat;
     node("launch").hidden = !showPanel || fullscreenChat || open;
     const drawer = node("drawer");
@@ -353,7 +422,7 @@
       }
       if (data.pegPopup === "chat") { open = true; render(); return { ok: true }; }
       if (data.pegPopup === "leave") clearParty();
-      return request({ kind: data.pegPopup, name: data.name });
+      return request({ kind: data.pegPopup, name: data.name, color: data.color, avatar: data.avatar });
     };
     handle().then(respond, () => respond({ error: "PegParty action failed." }));
     return true;
@@ -376,17 +445,33 @@
     });
   }
 
+  // VidQueen listens high in the capture path. Keep its shortcuts out of our text field
+  // while preserving the browser's default typing and editing behavior.
+  for (const type of ["keydown", "keypress", "keyup"]) {
+    window.addEventListener(type, event => {
+      const field = node("message");
+      if (!field || event.composedPath()[0] !== field) return;
+      event.stopImmediatePropagation();
+      if (type === "keydown" && event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        if (!node("send").disabled && !event.repeat) node("compose").requestSubmit();
+      }
+    }, true);
+  }
+
   if (!isFrame) {
     void changeRoute();
     window.addEventListener("hashchange", () => { void changeRoute(); }, true);
     window.addEventListener("popstate", () => { void changeRoute(); }, true);
     setInterval(async () => {
       const url = pageUrl;
-      if (!url || phase !== "online") return;
-      const result = await request({ kind: "attach", quiet: true });
+      if (!url || !["online", "connecting", "reconnecting"].includes(phase)) return;
+      const needWelcome = phase !== "online";
+      const result = await request({ kind: "attach", quiet: true, needWelcome });
       if (pageUrl !== url || phase === "idle") return;
-      if (result?.status?.phase === "reconnecting") receive(result.status);
-    }, 18_000);
+      if (result?.welcome && phase !== "online") receive(result.welcome);
+      else if (result?.status && result.status.phase !== phase && result.status.phase !== "online") receive(result.status);
+    }, 3000);
   } else {
     window.addEventListener("message", event => {
       if (event.source !== window.top || !PEG_CONFIG.origins.includes(event.origin) ||
